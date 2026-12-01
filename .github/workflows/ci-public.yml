@@ -96,7 +96,7 @@ jobs:
       - name: guard against un-timed-out DB-touching test hooks
         run: cd backend && bun run check:hooks
 
-      - name: start Postgres 18
+      - name: start Postgres 19
         run: |
           set -euo pipefail
           docker run -d --rm --name ci-pg \
@@ -104,7 +104,7 @@ jobs:
             --shm-size=1g \
             -e POSTGRES_PASSWORD=postgres \
             -e POSTGRES_DB=commonpractice \
-            postgres:18 -c fsync=off -c max_connections=300
+            postgres:19 -c fsync=off -c max_connections=300
           for i in $(seq 1 60); do
             if docker exec ci-pg pg_isready -U postgres -d commonpractice >/dev/null 2>&1; then
               echo "postgres ready (attempt $i)"; break
@@ -167,7 +167,7 @@ jobs:
       packages: write
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: commonpractice

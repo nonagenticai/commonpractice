@@ -13,7 +13,7 @@
 // Idempotent: blocks matched by slug, datasets by (owner, slug), flows by (owner, name) — re-running
 // skips what exists. Runs AFTER ontology + datasets are seeded (it reads ontology entities). Block
 // tests are inserted unrun (Phase 2-B convention) and execute on the first in-app "Run tests".
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   db,
   users,
@@ -24,6 +24,8 @@ import {
   flows,
   datasets,
   ontologyEntities,
+  contentTranslations,
+  translationJobs,
 } from './client';
 import type { AssertMode, BlockCategory, BlockDescriptor } from './block-types';
 import type { FlowGraph, FlowNode, FlowEdge } from './flow-types';
@@ -36,7 +38,7 @@ import { compileDataBlock } from '../ontology/data-block-compiler';
 import { upsertMapping } from '../datasets/mapping-service';
 import { requireScannedSource } from '../blocks/source-gate';
 import { BLOCK_I18N } from '../blocks/i18n-key';
-import { enqueueTranslations } from '../host/translation-service';
+import { enqueueTranslations, TARGET_LOCALES } from '../host/translation-service';
 import { log } from '../host/logger';
 
 const DEV_OWNER = process.env.AUTH_BYPASS_USER_ID ?? '00000000-0000-0000-0000-000000000000';
@@ -644,6 +646,27 @@ async function upsertGlobalBlock(
       ],
       DEV_OWNER,
     );
+    // ⛔ A CURATED CELL MUST NEVER BE HANDED TO THE TRANSLATOR. Migration 0073 (and 0117 for the
+    // `description` half) committed hand-reviewed translations for these blocks, and migrations
+    // run BEFORE this seeder on a fresh database, so the enqueue above is born `pending` on every
+    // cell that is already settled. Any drain — the prod scheduler, or a test that runs the real
+    // tick — then UPSERTs machine output over curated prose. 0117 already represents a settled
+    // cell exactly this way: a `translation_jobs` row marked `done` at the CURRENT source hash, so
+    // the next `enqueueTranslations` (the admin backfill route included) is a hash no-op. Stamp
+    // the same record for every field that carries a translation in all 7 target locales.
+    const curated = await fullyTranslatedFields(b.slug);
+    if (curated.length > 0) {
+      await db
+        .update(translationJobs)
+        .set({ status: 'done', error: null, updated_at: sql`now()` })
+        .where(
+          and(
+            eq(translationJobs.entity_type, BLOCK_I18N),
+            eq(translationJobs.entity_id, b.slug),
+            inArray(translationJobs.field, curated),
+          ),
+        );
+    }
   } catch (e) {
     log.warn('seed_block_translation_enqueue_failed', { component: 'translation', slug: b.slug, err: e });
   }
@@ -670,6 +693,29 @@ async function upsertGlobalBlock(
     });
   }
   return { versionId, blockId, created };
+}
+
+/**
+ * The fields of one global block that already carry a translation in EVERY target locale — i.e.
+ * cells seeded by a migration (0073, 0117) whose prose was reviewed by hand. A field counts as
+ * curated only when the WHOLE locale set is present: a partial set is a genuine coverage gap and
+ * stays in the translation queue.
+ */
+async function fullyTranslatedFields(slug: string): Promise<string[]> {
+  const rows = await db
+    .select({
+      field: contentTranslations.field,
+      locales: sql<number>`count(distinct ${contentTranslations.locale})`,
+    })
+    .from(contentTranslations)
+    .where(
+      and(
+        eq(contentTranslations.entity_type, BLOCK_I18N),
+        eq(contentTranslations.entity_id, slug),
+      ),
+    )
+    .groupBy(contentTranslations.field);
+  return rows.filter((r) => Number(r.locales) >= TARGET_LOCALES.length).map((r) => r.field);
 }
 
 /** Create the example datasets in a given (owner, tenant) scope, idempotent by (owner, slug). */

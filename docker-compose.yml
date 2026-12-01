@@ -6,7 +6,7 @@
 # this is a dev-only convenience container, not a cluster service.
 services:
   db:
-    image: postgres:18
+    image: postgres:19
     container_name: commonpractice-db
     # The dev :5433 is known-flaky under heavy concurrent load (it can crash-recover or be
     # OOM/SIGKILLed by Docker Desktop). Auto-restart so a crash self-heals instead of leaving
