@@ -153,17 +153,19 @@ export function resolveShellLocale(cookie: string | null | undefined, header: st
  *    popups we open ourselves talking to us. Changing this to bare `same-origin` is not a
  *    tightening, it is a functional change to the login path, and needs the flow re-tested.
  *
- * ⛔ NO `Content-Security-Policy`, AND ITS ABSENCE IS A DECISION — DO NOT READ IT AS AN OVERSIGHT.
- * CSP is by a distance the highest-value header on this list, and it is exactly the one that cannot
- * be added blind: a `script-src`/`connect-src` that is even slightly wrong does not degrade the app,
- * it BREAKS it outright — a blocked bundle is a white page, a blocked `connect-src` is an SPA that
- * loads and can talk to nothing. A correct policy has to be DERIVED from this app's real origins
- * (self, the Keycloak origin `auth.nonagentic.ai` for the redirect and token endpoints, any CDN or
- * font host, and whatever inline/eval Vite and paraglide actually emit in a PRODUCTION build, which
- * is not what dev serves) and then verified against the running app — ideally shipped first as
- * `Content-Security-Policy-Report-Only` and left to collect violations before it is enforced. That
- * is a separate piece of work with its own verification, not a line in this table. The four headers
- * above were chosen because each is inert if the app is already well-behaved; CSP is not.
+ * ✅ `Content-Security-Policy` IS NOW ENFORCED, FROM THE KIT CONFIG — PHASE 2. The earlier decision
+ * to leave CSP absent is overridden (owner-approved phase 2). The policy lives in
+ * `frontend/vite.config.ts` inside `sveltekit({ csp: ... })`, NOT in this table, because only the
+ * compiler can give a dynamically rendered response its per-request nonce and stamp that nonce onto
+ * the scripts SvelteKit itself emits; a header written here could not, and would drift from what the
+ * compiler actually renders. The app-set enforcing header WINS over the gateway's
+ * `Content-Security-Policy-Report-Only`, which is what lets enforcing ship before the gateway
+ * changes. Directives are derived from this app's real origins rather than copied from a template:
+ * `auth.nonagentic.ai` (`connect-src`, the keycloak-js code exchange and token refresh),
+ * `fonts.googleapis.com` (`style-src`, the only external stylesheet, linked in `app.html`) and
+ * `fonts.gstatic.com` (`font-src`, the font files that stylesheet loads); everything else,
+ * including `/api/*`, is `'self'`. The four headers above stay in this table because they are
+ * static values this hook can safely supply as a floor.
  *
  * ⚠️ THIS IS THE HTML SHELL ONLY, AND SOMEONE WILL EXPECT OTHERWISE. This hook runs on the
  * SvelteKit server, which serves the document and its assets. `/api/*` is PROXIED STRAIGHT TO THE
