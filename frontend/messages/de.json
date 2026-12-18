@@ -2873,5 +2873,20 @@
 	"act_as_reason_suspended": "Er ist gesperrt. Reaktivieren Sie ihn zuerst.",
 	"act_as_reason_offboarded": "Er wurde offboardet und kann nicht mehr geöffnet werden.",
 	"act_as_reason_not_provisioned": "Er ist kein bereitgestellter Arbeitsbereich.",
-	"act_as_reason_other": "Der Server hat dies abgelehnt ({code})."
+	"act_as_reason_other": "Der Server hat dies abgelehnt ({code}).",
+	"coaching_title": "Ein 20-minütiges Einführungsgespräch",
+	"coaching_intro": "Sprich darüber, was du an deiner Arbeit ändern willst, was du schon versucht hast und was im Weg steht. George liest jedes Gespräch persönlich.",
+	"coaching_home_title": "Mit einem Coach darüber sprechen",
+	"coaching_home_cta": "Das 20-Minuten-Gespräch starten",
+	"coaching_placeholder": "Antwort eingeben…",
+	"coaching_send": "Senden",
+	"coaching_starting": "Dein Gespräch wird geöffnet…",
+	"coaching_start_failed": "Das Gespräch konnte nicht gestartet werden. Bitte versuche es erneut.",
+	"coaching_reply_failed": "Beim Abrufen einer Antwort ist etwas schiefgelaufen.",
+	"coaching_retry": "Erneut versuchen",
+	"coaching_closed": "Dieses Gespräch ist bereits abgeschlossen.",
+	"coaching_closed_body": "Wenn du noch etwas ergänzen möchtest, antworte auf die E-Mail, die du erhalten hast.",
+	"coaching_role_coach": "Coach",
+	"coaching_role_you": "Du",
+	"coaching_open": "Gespräch öffnen"
 }

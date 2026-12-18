@@ -1017,6 +1017,25 @@ export function bookLinksConfig(): BookLinksConfig {
   };
 }
 
+// Platform-onboarding coaching (commonpractice-coaching gateway). CP is the
+// caller: it mints the short-lived HS256 coaching JWT the gateway verifies —
+// the same scheme book-fulfillment uses (ctx, rid, lang, exp 5 min) — and the
+// SPA posts it straight to the gateway. Optional: unset COACHING_JWT_SECRET or
+// COACHING_API_URL disables POST /api/coaching/session with 503 not_configured.
+export interface CoachingConfig {
+  /** COACHING_API_URL — the gateway's session URL, e.g. https://coaching.nonagentic.ai/api/sessions. */
+  apiUrl: string;
+  /** COACHING_JWT_SECRET — shared HS256 secret with commonpractice-coaching. */
+  jwtSecret: string;
+  enabled: boolean;
+}
+
+export function coachingConfig(): CoachingConfig {
+  const apiUrl = (process.env.COACHING_API_URL || '').trim().replace(/\/+$/, '');
+  const jwtSecret = (process.env.COACHING_JWT_SECRET || '').trim();
+  return { apiUrl, jwtSecret, enabled: Boolean(apiUrl && jwtSecret) };
+}
+
 // Cloudflare Turnstile. With `secret` set, a submission that CARRIES a token is verified with
 // siteverify (a failed verification is refused). With `required` true, an ANONYMOUS notify-self
 // (no CP identity — a browser form) must carry one. `required` without `secret` fails CLOSED (503):

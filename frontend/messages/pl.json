@@ -2898,5 +2898,20 @@
 	"act_as_reason_suspended": "Jest zawieszona. Najpierw ją reaktywuj.",
 	"act_as_reason_offboarded": "Została wycofana i nie można jej już otworzyć.",
 	"act_as_reason_not_provisioned": "To nie jest udostępniona przestrzeń robocza.",
-	"act_as_reason_other": "Serwer odmówił ({code})."
+	"act_as_reason_other": "Serwer odmówił ({code}).",
+	"coaching_title": "Dwudziestominutowa rozmowa wdrożeniowa",
+	"coaching_intro": "Porozmawiaj o tym, co chcesz zmienić w pracy, czego już próbowałeś i co stoi na drodze. George czyta każdą rozmowę osobiście.",
+	"coaching_home_title": "Porozmawiaj z trenerem",
+	"coaching_home_cta": "Rozpocznij 20-minutową rozmowę",
+	"coaching_placeholder": "Wpisz odpowiedź…",
+	"coaching_send": "Wyślij",
+	"coaching_starting": "Otwieranie rozmowy…",
+	"coaching_start_failed": "Nie udało się rozpocząć rozmowy. Spróbuj ponownie.",
+	"coaching_reply_failed": "Coś poszło nie tak przy pobieraniu odpowiedzi.",
+	"coaching_retry": "Spróbuj ponownie",
+	"coaching_closed": "Ta rozmowa została już zakończona.",
+	"coaching_closed_body": "Jeśli chcesz coś dodać, odpowiedz na maila, którego dostałeś.",
+	"coaching_role_coach": "Trener",
+	"coaching_role_you": "Ty",
+	"coaching_open": "Otwórz rozmowę"
 }

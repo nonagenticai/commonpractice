@@ -2917,5 +2917,20 @@
 	"act_as_reason_suspended": "إنه معلّق. أعد تنشيطه أولًا.",
 	"act_as_reason_offboarded": "تم إنهاء خدمته ولم يعد بالإمكان فتحه.",
 	"act_as_reason_not_provisioned": "إنه ليس مساحة عمل مُجهّزة.",
-	"act_as_reason_other": "رفض الخادم ذلك ({code})."
+	"act_as_reason_other": "رفض الخادم ذلك ({code}).",
+	"coaching_title": "حديث تأهيل مدته 20 دقيقة",
+	"coaching_intro": "تحدّث عمّا تريد تغييره في عملك، وما جرّبته، وما يعترض الطريق. يقرأ George كل حديث شخصيًا.",
+	"coaching_home_title": "تحدّث عن ذلك مع مدرب",
+	"coaching_home_cta": "ابدأ الحديث لمدة 20 دقيقة",
+	"coaching_placeholder": "اكتب إجابتك…",
+	"coaching_send": "إرسال",
+	"coaching_starting": "جارٍ فتح حديثك…",
+	"coaching_start_failed": "تعذّر بدء الحديث. يُرجى المحاولة مرة أخرى.",
+	"coaching_reply_failed": "حدث خطأ أثناء جلب الرد.",
+	"coaching_retry": "إعادة المحاولة",
+	"coaching_closed": "تم إغلاق هذا الحديث بالفعل.",
+	"coaching_closed_body": "إن كان لديك المزيد لتضيفه، فاردد على البريد الذي استلمته.",
+	"coaching_role_coach": "المدرب",
+	"coaching_role_you": "أنت",
+	"coaching_open": "افتح الحديث"
 }

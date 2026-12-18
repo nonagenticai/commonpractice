@@ -2873,5 +2873,20 @@
 	"act_as_reason_suspended": "Deze is opgeschort. Heractiveer deze eerst.",
 	"act_as_reason_offboarded": "Deze is offboarded en kan niet meer worden geopend.",
 	"act_as_reason_not_provisioned": "Dit is geen ingerichte werkruimte.",
-	"act_as_reason_other": "De server heeft dit geweigerd ({code})."
+	"act_as_reason_other": "De server heeft dit geweigerd ({code}).",
+	"coaching_title": "Een onboardinggesprek van 20 minuten",
+	"coaching_intro": "Praat over wat je op je werk wilt veranderen, wat je al hebt geprobeerd en wat in de weg staat. George leest elk gesprek persoonlijk.",
+	"coaching_home_title": "Praat erover met een coach",
+	"coaching_home_cta": "Start het gesprek van 20 minuten",
+	"coaching_placeholder": "Typ je antwoord…",
+	"coaching_send": "Verstuur",
+	"coaching_starting": "Je gesprek wordt geopend…",
+	"coaching_start_failed": "Kon het gesprek niet starten. Probeer het opnieuw.",
+	"coaching_reply_failed": "Er ging iets mis bij het ophalen van een antwoord.",
+	"coaching_retry": "Opnieuw proberen",
+	"coaching_closed": "Dit gesprek is al afgerond.",
+	"coaching_closed_body": "Wil je nog iets toevoegen? Antwoord dan op de mail die je hebt gekregen.",
+	"coaching_role_coach": "Coach",
+	"coaching_role_you": "Jij",
+	"coaching_open": "Open het gesprek"
 }

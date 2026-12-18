@@ -2873,5 +2873,20 @@
 	"act_as_reason_suspended": "It is suspended. Reactivate it first.",
 	"act_as_reason_offboarded": "It has been offboarded and can no longer be opened.",
 	"act_as_reason_not_provisioned": "It is not a provisioned workspace.",
-	"act_as_reason_other": "The server refused it ({code})."
+	"act_as_reason_other": "The server refused it ({code}).",
+	"coaching_title": "A 20-minute onboarding conversation",
+	"coaching_intro": "Talk through what you want to change at work, what you've tried, and what's in the way. George reads every conversation personally.",
+	"coaching_home_title": "Talk it through with a coach",
+	"coaching_home_cta": "Start the 20-minute conversation",
+	"coaching_placeholder": "Type your answer…",
+	"coaching_send": "Send",
+	"coaching_starting": "Opening your conversation…",
+	"coaching_start_failed": "Couldn't start the conversation. Please try again.",
+	"coaching_reply_failed": "Something went wrong getting a reply.",
+	"coaching_retry": "Try again",
+	"coaching_closed": "This conversation is already wrapped up.",
+	"coaching_closed_body": "If there's more you want to add, reply to the email you received.",
+	"coaching_role_coach": "Coach",
+	"coaching_role_you": "You",
+	"coaching_open": "Open the conversation"
 }
