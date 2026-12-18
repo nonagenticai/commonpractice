@@ -122,7 +122,7 @@ const intakeSchema = z
     // Never logged. A one-line excerpt (≤300 chars, inside a `code` entity) is shown in the
     // Telegram new-signup message (George 2026-10-19, early-access v2).
     message: multiLineText(2000).optional(),
-    source: z.enum(['web', 'chat']),
+    source: z.enum(['web', 'chat', 'book']),
     // 0121 — the requester's language (the website's <html lang>). LENIENT on purpose: an unknown
     // or malformed tag is treated as absent (→ en), never a 422 — a relayed browser language must
     // not be able to lose somebody's signup. `normaliseSignupLocale` maps `de-DE` → `de`.
@@ -320,7 +320,7 @@ interface AdmitArgs {
   message?: string | null;
   /** 0121 — the requester's language (intake only), already normalised. */
   locale?: string | null;
-  source: 'app' | 'web' | 'chat';
+  source: 'app' | 'web' | 'chat' | 'book';
   /** The requester's realm sub — only when the token PROVED the address (see notify-self). */
   storedSub: string | null;
   /** For the refusal log line only. */
