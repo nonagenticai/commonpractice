@@ -416,6 +416,16 @@ describe('intake — server-to-server auth', () => {
     expect(rows.length).toBe(1);
   });
 
+  test('source/book from book-fulfillment is accepted and stored', async () => {
+    currentUser = intakeSa;
+    const res = await call('POST', '/api/signup-approvals/intake', intakeBody('bookreader@sxq-co.test', { source: 'book' }));
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: 'queued' });
+    const row = await rowFor('bookreader@sxq-co.test');
+    expect(row!.source).toBe('book');
+    expect(row!.status).toBe('pending');
+  });
+
   test('strict body: unknown source / extra field / missing name → 422, nothing written', async () => {
     currentUser = intakeSa;
     expect((await call('POST', '/api/signup-approvals/intake', intakeBody('b1@sxq-co.test', { source: 'fax' }))).status).toBe(422);

@@ -413,8 +413,9 @@ export const signupApprovals = pgTable(
     requested_role: text('requested_role').notNull().default('member'),
     note: text('note'),
     // 0105 — the company the requester named (free text), and where the signup came from:
-    // 'web' | 'chat' (server-to-server intake) | 'app' (notify-self) | 'invite' (0120, the
-    // super_admin's pre-approved invite, POST /api/signup-approvals/invite). NULL = another writer.
+    // 'web' | 'chat' | 'book' (server-to-server intake, 0124) | 'app' (notify-self) | 'invite'
+    // (0120, the super_admin's pre-approved invite, POST /api/signup-approvals/invite). NULL =
+    // another writer.
     company: text('company'),
     source: text('source'),
     // 0119 — the applicant's free-text message from the early-access intake (≤2000 chars, CHECKed).
