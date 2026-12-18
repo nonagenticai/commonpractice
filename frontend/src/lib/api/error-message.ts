@@ -328,7 +328,11 @@ const SERVICE_UNAVAILABLE_MESSAGES: Record<string, () => string> = {
 	// credential has not been provisioned (or will not decrypt). Its LLM calls are refused rather than
 	// sent unattributed; a platform admin re-saves the plan to provision it. Reached from every LLM
 	// surface (copilot, runs) through `writeErrorText`.
-	llm_inference_not_provisioned: () => m.error_llm_inference_not_provisioned()
+	llm_inference_not_provisioned: () => m.error_llm_inference_not_provisioned(),
+	// backend/src/routes/coaching.ts — POST /api/coaching/session when COACHING_API_URL /
+	// COACHING_JWT_SECRET are unset. Not retryable by the reader: an operator has to
+	// configure the coaching gateway before the page can start a conversation.
+	coaching_not_configured: () => m.error_coaching_unavailable()
 	// ⛔ `signup_queue_full` (backend/src/routes/onboarding.ts:198) IS DELIBERATELY ABSENT, AND IT WAS
 	// BRIEFLY HERE. Eight locales of copy were written for it and then reverted: no reader can reach
 	// the sentence, so it was copy nothing renders. The measurement is in `NOT_LOCALIZED_CODES`.

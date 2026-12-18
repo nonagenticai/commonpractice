@@ -2873,5 +2873,21 @@
 	"act_as_reason_suspended": "Está suspendido. Reactívelo primero.",
 	"act_as_reason_offboarded": "Se ha dado de baja y ya no se puede abrir.",
 	"act_as_reason_not_provisioned": "No es un espacio de trabajo aprovisionado.",
-	"act_as_reason_other": "El servidor lo rechazó ({code})."
+	"act_as_reason_other": "El servidor lo rechazó ({code}).",
+	"coaching_title": "Una conversación de incorporación de 20 minutos",
+	"coaching_intro": "Habla de lo que quieres cambiar en tu trabajo, de lo que ya has intentado y de lo que se interpone. George lee cada conversación personalmente.",
+	"coaching_home_title": "Hablarlo con un coach",
+	"coaching_home_cta": "Iniciar la conversación de 20 minutos",
+	"coaching_placeholder": "Escribe tu respuesta…",
+	"coaching_send": "Enviar",
+	"coaching_starting": "Abriendo tu conversación…",
+	"coaching_start_failed": "No se pudo iniciar la conversación. Inténtalo de nuevo.",
+	"coaching_reply_failed": "Algo salió mal al obtener una respuesta.",
+	"coaching_retry": "Reintentar",
+	"coaching_closed": "Esta conversación ya está cerrada.",
+	"coaching_closed_body": "Si quieres añadir algo más, responde al correo que recibiste.",
+	"coaching_role_coach": "Coach",
+	"coaching_role_you": "Tú",
+	"coaching_open": "Abrir la conversación",
+	"error_coaching_unavailable": "El coaching aún no está configurado para este espacio de trabajo. Reintentar no ayudará hasta que un administrador lo active."
 }

@@ -128,6 +128,18 @@
 		<a class="btn-primary" href="/submit" data-testid="home-submit">{m.home_hero_submit()}</a>
 	</section>
 
+	<!-- Platform-onboarding coaching: a signed-in user can talk through what they
+	     want to change with the Socratic coach (own context/job on the agent platform). -->
+	<section class="coaching-entry" aria-labelledby="home-coaching-title">
+		<div class="coaching-entry-copy">
+			<h2 id="home-coaching-title">{m.coaching_home_title()}</h2>
+			<p>{m.coaching_intro()}</p>
+		</div>
+		<a class="coaching-entry-cta" href="/coaching" data-testid="home-coaching-cta">
+			{m.coaching_home_cta()}
+		</a>
+	</section>
+
 	<!-- The loop, as four steps. Static links when the payload is not in yet; once it is, the
 	     reader's next step is lit and its link becomes the action ("Continue building" goes to the
 	     draft itself). -->
@@ -596,5 +608,36 @@
 			text-align: center;
 			box-sizing: border-box;
 		}
+	}
+	.coaching-entry {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+		margin: 18px 0 0;
+		padding: 16px 18px;
+		border: 1px solid var(--c-border, #e2e8f0);
+		border-radius: 12px;
+		background: var(--c-surface-2, #f8fafc);
+	}
+	.coaching-entry-copy h2 {
+		margin: 0 0 4px;
+		font-size: 1rem;
+	}
+	.coaching-entry-copy p {
+		margin: 0;
+		color: var(--c-muted, #64748b);
+		font-size: 0.9rem;
+		max-width: 60ch;
+	}
+	.coaching-entry-cta {
+		white-space: nowrap;
+		font-weight: 600;
+		color: #0d9488;
+		text-decoration: none;
+	}
+	.coaching-entry-cta:hover {
+		text-decoration: underline;
 	}
 </style>

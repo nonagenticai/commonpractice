@@ -2891,5 +2891,21 @@
 	"act_as_reason_suspended": "היא מושעית. הפעל אותה מחדש תחילה.",
 	"act_as_reason_offboarded": "היא הוצאה משימוש ולא ניתן עוד לפתוח אותה.",
 	"act_as_reason_not_provisioned": "זו אינה סביבת עבודה שהוקצתה.",
-	"act_as_reason_other": "השרת דחה זאת ({code})."
+	"act_as_reason_other": "השרת דחה זאת ({code}).",
+	"coaching_title": "שיחת קליטה של 20 דקות",
+	"coaching_intro": "דברו על מה שאתם רוצים לשנות בעבודה, על מה שכבר ניסיתם ועל מה שעומד בדרך. George קורא כל שיחה בעצמו.",
+	"coaching_home_title": "לדבר על זה עם מאמן",
+	"coaching_home_cta": "התחל את השיחה של 20 הדקות",
+	"coaching_placeholder": "הקלד את תשובתך…",
+	"coaching_send": "שלח",
+	"coaching_starting": "פותח את השיחה שלך…",
+	"coaching_start_failed": "לא ניתן היה להתחיל את השיחה. נסה שוב.",
+	"coaching_reply_failed": "משהו השתבש בקבלת תשובה.",
+	"coaching_retry": "נסה שוב",
+	"coaching_closed": "השיחה הזו כבר הסתיימה.",
+	"coaching_closed_body": "אם יש עוד משהו שתרצה להוסיף, השב למייל שקיבלת.",
+	"coaching_role_coach": "מאמן",
+	"coaching_role_you": "אתה",
+	"coaching_open": "פתח את השיחה",
+	"error_coaching_unavailable": "האימון עדיין לא הוגדר עבור סביבת העבודה הזאת. ניסיון נוסף לא יעזור עד שמנהל יפעיל אותו."
 }

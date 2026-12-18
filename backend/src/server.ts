@@ -69,6 +69,7 @@ import {
   findUnallowlistedCatalogModels,
 } from './ai/llm/pricing';
 import { registerMeRoutes } from './routes/me';
+import { registerCoachingRoutes } from './routes/coaching';
 import { registerLicenseRoutes } from './routes/license';
 import { registerBlockRoutes } from './routes/blocks';
 import { registerFlowRoutes } from './routes/flows';
@@ -316,6 +317,7 @@ router.add('GET', '/ready', async () => {
 registerMetricsRoutes(router);
 
 registerMeRoutes(router);
+registerCoachingRoutes(router);
 registerLicenseRoutes(router);
 
 registerBlockRoutes(router);
