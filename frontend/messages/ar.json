@@ -2932,5 +2932,6 @@
 	"coaching_closed_body": "إن كان لديك المزيد لتضيفه، فاردد على البريد الذي استلمته.",
 	"coaching_role_coach": "المدرب",
 	"coaching_role_you": "أنت",
-	"coaching_open": "افتح الحديث"
+	"coaching_open": "افتح الحديث",
+	"error_coaching_unavailable": "لم يتم إعداد التدريب لهذه المساحة بعد. لن تفيد إعادة المحاولة قبل أن يفعّله أحد المسؤولين."
 }

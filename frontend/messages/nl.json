@@ -2888,5 +2888,6 @@
 	"coaching_closed_body": "Wil je nog iets toevoegen? Antwoord dan op de mail die je hebt gekregen.",
 	"coaching_role_coach": "Coach",
 	"coaching_role_you": "Jij",
-	"coaching_open": "Open het gesprek"
+	"coaching_open": "Open het gesprek",
+	"error_coaching_unavailable": "Coaching is nog niet ingesteld voor deze werkruimte. Opnieuw proberen helpt niet tot een beheerder het inschakelt."
 }

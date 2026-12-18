@@ -2906,5 +2906,6 @@
 	"coaching_closed_body": "אם יש עוד משהו שתרצה להוסיף, השב למייל שקיבלת.",
 	"coaching_role_coach": "מאמן",
 	"coaching_role_you": "אתה",
-	"coaching_open": "פתח את השיחה"
+	"coaching_open": "פתח את השיחה",
+	"error_coaching_unavailable": "האימון עדיין לא הוגדר עבור סביבת העבודה הזאת. ניסיון נוסף לא יעזור עד שמנהל יפעיל אותו."
 }

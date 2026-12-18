@@ -2913,5 +2913,6 @@
 	"coaching_closed_body": "Jeśli chcesz coś dodać, odpowiedz na maila, którego dostałeś.",
 	"coaching_role_coach": "Trener",
 	"coaching_role_you": "Ty",
-	"coaching_open": "Otwórz rozmowę"
+	"coaching_open": "Otwórz rozmowę",
+	"error_coaching_unavailable": "Coaching nie jest jeszcze skonfigurowany dla tej przestrzeni roboczej. Ponowienie próby nie pomoże, dopóki administrator go nie włączy."
 }

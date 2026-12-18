@@ -2888,5 +2888,6 @@
 	"coaching_closed_body": "Wenn du noch etwas ergänzen möchtest, antworte auf die E-Mail, die du erhalten hast.",
 	"coaching_role_coach": "Coach",
 	"coaching_role_you": "Du",
-	"coaching_open": "Gespräch öffnen"
+	"coaching_open": "Gespräch öffnen",
+	"error_coaching_unavailable": "Coaching ist für diesen Arbeitsbereich noch nicht eingerichtet. Erneutes Versuchen hilft erst, wenn ein Administrator es aktiviert."
 }

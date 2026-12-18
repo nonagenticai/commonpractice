@@ -2888,5 +2888,6 @@
 	"coaching_closed_body": "Si quieres añadir algo más, responde al correo que recibiste.",
 	"coaching_role_coach": "Coach",
 	"coaching_role_you": "Tú",
-	"coaching_open": "Abrir la conversación"
+	"coaching_open": "Abrir la conversación",
+	"error_coaching_unavailable": "El coaching aún no está configurado para este espacio de trabajo. Reintentar no ayudará hasta que un administrador lo active."
 }

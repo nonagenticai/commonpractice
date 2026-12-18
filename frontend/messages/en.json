@@ -2888,5 +2888,6 @@
 	"coaching_closed_body": "If there's more you want to add, reply to the email you received.",
 	"coaching_role_coach": "Coach",
 	"coaching_role_you": "You",
-	"coaching_open": "Open the conversation"
+	"coaching_open": "Open the conversation",
+	"error_coaching_unavailable": "Coaching isn't configured for this workspace yet. Retrying will not help until an administrator enables it."
 }
