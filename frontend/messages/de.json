@@ -2881,7 +2881,7 @@
 	"coaching_placeholder": "Antwort eingeben…",
 	"coaching_send": "Senden",
 	"coaching_starting": "Dein Gespräch wird geöffnet…",
-	"coaching_start_failed": "Das Gespräch konnte nicht gestartet werden. Bitte versuche es erneut.",
+	"coaching_start_failed": "Das Gespräch konnte nicht gestartet werden. Versuche es erneut.",
 	"coaching_reply_failed": "Beim Abrufen einer Antwort ist etwas schiefgelaufen.",
 	"coaching_retry": "Erneut versuchen",
 	"coaching_closed": "Dieses Gespräch ist bereits abgeschlossen.",

@@ -2881,7 +2881,7 @@
 	"coaching_placeholder": "Type your answer…",
 	"coaching_send": "Send",
 	"coaching_starting": "Opening your conversation…",
-	"coaching_start_failed": "Couldn't start the conversation. Please try again.",
+	"coaching_start_failed": "The conversation couldn't start. Try again.",
 	"coaching_reply_failed": "Something went wrong getting a reply.",
 	"coaching_retry": "Try again",
 	"coaching_closed": "This conversation is already wrapped up.",

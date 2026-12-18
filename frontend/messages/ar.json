@@ -2925,7 +2925,7 @@
 	"coaching_placeholder": "اكتب إجابتك…",
 	"coaching_send": "إرسال",
 	"coaching_starting": "جارٍ فتح حديثك…",
-	"coaching_start_failed": "تعذّر بدء الحديث. يُرجى المحاولة مرة أخرى.",
+	"coaching_start_failed": "تعذّر بدء الحديث. أعد المحاولة.",
 	"coaching_reply_failed": "حدث خطأ أثناء جلب الرد.",
 	"coaching_retry": "إعادة المحاولة",
 	"coaching_closed": "تم إغلاق هذا الحديث بالفعل.",

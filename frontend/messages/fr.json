@@ -2881,7 +2881,7 @@
 	"coaching_placeholder": "Saisissez votre réponse…",
 	"coaching_send": "Envoyer",
 	"coaching_starting": "Ouverture de votre conversation…",
-	"coaching_start_failed": "Impossible de démarrer la conversation. Veuillez réessayer.",
+	"coaching_start_failed": "Impossible de démarrer la conversation. Réessayez.",
 	"coaching_reply_failed": "Une erreur est survenue lors de l'obtention d'une réponse.",
 	"coaching_retry": "Réessayer",
 	"coaching_closed": "Cette conversation est déjà terminée.",
