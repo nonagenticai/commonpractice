@@ -2,8 +2,8 @@
 // the HTTP BODY, not just the exception.
 //
 // ⛔ THE DEFECT THIS PINS IS A SILENT DOWNGRADE, NOT A CRASH. `delivery_target_incomplete` is thrown
-// from FIVE sites with five different English sentences and `delivery_target_credentials_invalid`
-// from SIX (host/delivery/{jira,azure-devops,fr}.ts). Every one of them is re-thrown by the SAME
+// from per-kind sites with different English sentences and `delivery_target_credentials_invalid`
+// from per-cause sites (host/delivery/{jira,azure-devops}.ts). Every one of them is re-thrown by the SAME
 // line in routes/delivery.ts — `unprocessable(err.code, err.message, err.detail)` — so a browser
 // keying on `code` alone can say no more than "this connector is not fully configured", which is
 // strictly LESS than the English it replaces. `DeliveryConfigError.detail` is what makes the
@@ -96,13 +96,13 @@ async function refusal(res: Response): Promise<{
   };
 }
 
-type TargetKind = 'jira' | 'azure_devops' | 'fr';
+type TargetKind = 'jira' | 'azure_devops';
 
 // ⚠️ NO CASE FOR `delivery_target_kind_unsupported`, AND THAT IS A MEASUREMENT, NOT AN OMISSION.
-// `SUPPORTED_FORWARD_KINDS` is byte-identical to the whole `delivery_target_kind` pg enum, so the
-// gate at routes/delivery.ts:692/:749 cannot fire and no fixture can make it. A test that forced it
-// by writing an out-of-band enum value would be testing postgres, not the route. It is registered
-// as unreachable in frontend/src/lib/api/error-message.ts's NOT_LOCALIZED_CODES with that reason.
+// The pg enum holds jira, azure_devops and the retired historical fr value; retired fr rows are
+// refused with `delivery_target_not_configured` (assertForwardableKind), so no fixture can make
+// the unsupported-kind gate fire without adding a fourth enum value. It is registered as
+// unreachable in frontend/src/lib/api/error-message.ts's NOT_LOCALIZED_CODES with that reason.
 
 async function makeTarget(overrides: {
   kind?: TargetKind;
@@ -227,13 +227,6 @@ const CONFIG_CASES: {
     detail: { kind: 'azure_devops', field: 'project_key' },
   },
   {
-    what: 'fr.ts:93 — no base URL',
-    target: { kind: 'fr', base_url: null, credentials: { licenseToken: 'lic' } },
-    code: 'delivery_target_incomplete',
-    message: 'This fr connector is missing its base URL',
-    detail: { kind: 'fr', field: 'base_url' },
-  },
-  {
     // A stored blob that is not this box's ciphertext at all — `decryptSecret` throws inside the
     // adapter's try, which is the `undecryptable` arm.
     what: 'jira.ts:108 — ciphertext will not decrypt',
@@ -259,26 +252,12 @@ const CONFIG_CASES: {
     detail: { kind: 'azure_devops', reason: 'malformed' },
   },
   {
-    what: 'fr.ts:77 — decrypts to the wrong shape',
-    target: { kind: 'fr', credentials: { notAToken: 'x' } },
-    code: 'delivery_target_credentials_invalid',
-    message: 'fr credentials must include a non-empty {licenseToken}',
-    detail: { kind: 'fr', reason: 'malformed' },
-  },
-  {
     // No `field`/`reason` — there is only ONE sentence per kind here, so `kind` is the whole bag.
     what: 'azure-devops.ts:114 — no stored credentials',
     target: { kind: 'azure_devops', credentials: null },
     code: 'delivery_target_credentials_missing',
     message: 'This Azure DevOps connector has no stored credentials',
     detail: { kind: 'azure_devops' },
-  },
-  {
-    what: 'fr.ts:61 — no stored license token',
-    target: { kind: 'fr', credentials: null },
-    code: 'delivery_target_credentials_missing',
-    message: 'This fr connector has no stored license token',
-    detail: { kind: 'fr' },
   },
 ];
 
@@ -320,7 +299,7 @@ test('egress_bad_target carries the connector kind, which the egress guard itsel
   expect(details).toEqual({ kind: 'azure_devops' });
 });
 
-test('⛔ the case table really exercises both overloaded codes and all three adapters', () => {
+test('⛔ the case table really exercises both overloaded codes and both adapters', () => {
   // Non-vacuity. Every assertion above lives inside a generated `test`, so an emptied or narrowed
   // table would take the whole file green with it — the failure mode this repo keeps meeting.
   const codes = new Set(CONFIG_CASES.map((c) => c.code));
@@ -329,7 +308,7 @@ test('⛔ the case table really exercises both overloaded codes and all three ad
   expect(codes.has('delivery_target_credentials_missing')).toBe(true);
 
   const kinds = new Set(CONFIG_CASES.map((c) => c.detail.kind));
-  expect([...kinds].sort()).toEqual(['azure_devops', 'fr', 'jira']);
+  expect([...kinds].sort()).toEqual(['azure_devops', 'jira']);
 
   // Both discriminators are exercised, in both of their values — a table that only ever asserted
   // `{kind}` would pass while `field`/`reason` were dropped at the route.

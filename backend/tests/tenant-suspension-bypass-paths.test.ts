@@ -12,10 +12,8 @@
 //   2. `GET /api/connectors/stream` and `GET /api/runs/:id/stream` — gated only at CONNECT. The gate
 //      is PER-REQUEST and an SSE response is one request that never ends, so a stream opened while
 //      the tenant was active went on delivering frames 10s and 25s after the suspension.
-//   3. `POST /api/delivery/fr-feedback` — DOES call `validateAuth`, and the gate there is a
-//      STRUCTURAL NO-OP: the fr service-account JWT carries no `tenant_id` claim, so the gate takes
-//      its documented null-tenant branch and checks nothing, while the route writes against the
-//      tenant id in the request BODY.
+//   3. `POST /api/delivery/fr-feedback` — the retired fr bridge's inbound door. Removed with the
+//      fr retirement (2026-12-19): the route and its fr-backend SA guard no longer exist.
 //
 // Harness copied from tests/tenant-suspension-gate.test.ts (real rows against the live test DB,
 // `__setAuthOverridesForTests` for identity, explicit 30_000 hook timeouts) and from
@@ -32,42 +30,30 @@ import {
   datasets,
   users,
   tenants,
-  challenges,
-  solutions,
-  solutionDeliveries,
   flows,
   flowRuns,
-  auditLog,
 } from '../src/db/client';
 import { runRegistry, type RunHandle } from '../src/host/run-controller';
 import { encryptSecret } from '../src/host/secret-box';
-import { __setAuthOverridesForTests, validateAuth } from '../src/middleware/auth';
+import { __setAuthOverridesForTests } from '../src/middleware/auth';
 import {
   registerConnectorRoutes,
   __setSseHeartbeatMsForTests,
 } from '../src/routes/connectors';
-import { registerDeliveryRoutes } from '../src/routes/delivery';
 import {
   registerRunStream,
   __setRunStreamHeartbeatMsForTests,
 } from '../src/host/sse-stream';
 import { Router } from '../src/utils/router';
 import type { User } from '../src/types';
-import { config } from '../src/config';
 
-// v4-format uuids throughout: `frFeedbackSchema.tenant_id` is a zod `.uuid()`, which enforces the
-// version/variant nibbles, so a v0-shaped fixture would fail validation before reaching the gate
-// and the test would pass for the wrong reason.
+// v4-format uuids throughout so fixtures remain valid where a route validates `.uuid()`.
 const T_SUSPENDED = '00000000-0000-4000-8000-00005b7a0001';
 const T_ACTIVE = '00000000-0000-4000-8000-00005b7a0002';
 const U_SUSPENDED = '00000000-0000-4000-8000-00005b7a0011';
 const U_ACTIVE = '00000000-0000-4000-8000-00005b7a0012';
 const CONN_SUSPENDED = '00000000-0000-4000-8000-00005b7a0021';
 const CONN_ACTIVE = '00000000-0000-4000-8000-00005b7a0022';
-const CH_SUSPENDED = '00000000-0000-4000-8000-00005b7a0031';
-const SOL_SUSPENDED = '00000000-0000-4000-8000-00005b7a0041';
-const CH_ACTIVE = '00000000-0000-4000-8000-00005b7a0032';
-const SOL_ACTIVE = '00000000-0000-4000-8000-00005b7a0042';
 const FLOW_ACTIVE = '00000000-0000-4000-8000-00005b7a0061';
 /** A `flow_runs` row in status 'running' that is NOT in this pod's `runRegistry` — the
  *  cross-replica TAIL branch of `streamRun`. */
@@ -79,8 +65,6 @@ const EMPTY_GRAPH = { nodes: [], edges: [] } as never;
 /** A syntactically valid uuid with no `datasets` row — the "unknown connector" control the
  *  suspended answer must be indistinguishable from. */
 const CONN_MISSING = '00000000-0000-4000-8000-00005b7a00ff';
-/** The fr-backend service-account subject. Claim-only auth: no CP `users` row, NO TENANT CLAIM. */
-const SA_ID = '00000000-0000-4000-8000-00005b7a0f5a';
 
 const EVENT_SECRET = 'suspension-bypass-event-secret-aaaa';
 /** Long enough to differ from EVENT_SECRET; `verifyEventSecret` length-checks before comparing. */
@@ -98,22 +82,8 @@ const memberOf = (tenantId: string, id: string): User => ({
   tenantId,
 });
 
-/** The fr SA identity: roles carry the writer role, and `tenantId` is deliberately undefined —
- *  that absence is precisely what makes `assertTenantActive` a no-op on this route. */
-const frWriter: User = {
-  id: SA_ID,
-  email: '',
-  name: '',
-  roles: ['delivery-feedback-writer'],
-  tenantId: undefined,
-  // The door pins issuer + client (realm-per-app P7, middleware/fr-feedback-auth.ts).
-  issuer: config.keycloak.issuer,
-  azp: 'fr-backend',
-};
-
 const router = new Router();
 registerConnectorRoutes(router);
-registerDeliveryRoutes(router);
 registerRunStream(router);
 
 async function call(method: string, path: string, body?: unknown): Promise<Response> {
@@ -133,13 +103,7 @@ async function cleanup(): Promise<void> {
   runRegistry.delete(RUN_LIVE);
   await db.delete(flowRuns).where(inArray(flowRuns.id, [RUN_TAILED]));
   await db.delete(flows).where(inArray(flows.id, [FLOW_ACTIVE]));
-  await db
-    .delete(solutionDeliveries)
-    .where(inArray(solutionDeliveries.tenant_id, [T_SUSPENDED, T_ACTIVE]));
-  await db.delete(solutions).where(inArray(solutions.id, [SOL_SUSPENDED, SOL_ACTIVE]));
-  await db.delete(challenges).where(inArray(challenges.id, [CH_SUSPENDED, CH_ACTIVE]));
   await db.delete(datasets).where(inArray(datasets.id, [CONN_SUSPENDED, CONN_ACTIVE]));
-  await db.delete(auditLog).where(inArray(auditLog.actor_id, [U_SUSPENDED, U_ACTIVE]));
   await db.delete(users).where(inArray(users.id, [U_SUSPENDED, U_ACTIVE]));
   await db.delete(tenants).where(inArray(tenants.id, [T_SUSPENDED, T_ACTIVE]));
 }
@@ -202,48 +166,6 @@ beforeAll(async () => {
       },
     },
   ]);
-  await db.insert(challenges).values([
-    {
-      id: CH_SUSPENDED,
-      title: 'Bypass CH suspended',
-      description: 'd',
-      business_impact: 'b',
-      work_area: 'w',
-      metrics: {},
-      tags: [],
-      submitter_id: U_SUSPENDED,
-      tenant_id: T_SUSPENDED,
-    },
-    {
-      id: CH_ACTIVE,
-      title: 'Bypass CH active',
-      description: 'd',
-      business_impact: 'b',
-      work_area: 'w',
-      metrics: {},
-      tags: [],
-      submitter_id: U_ACTIVE,
-      tenant_id: T_ACTIVE,
-    },
-  ]);
-  await db.insert(solutions).values([
-    {
-      id: SOL_SUSPENDED,
-      challenge_id: CH_SUSPENDED,
-      title: 'Bypass SOL suspended',
-      author_id: U_SUSPENDED,
-      blocks_used: [],
-      tenant_id: T_SUSPENDED,
-    },
-    {
-      id: SOL_ACTIVE,
-      challenge_id: CH_ACTIVE,
-      title: 'Bypass SOL active',
-      author_id: U_ACTIVE,
-      blocks_used: [],
-      tenant_id: T_ACTIVE,
-    },
-  ]);
   // A run that is genuinely 'running' and NOT in this pod's registry, so `streamRun` takes its
   // cross-replica tail branch and the stream stays open indefinitely — which is exactly the
   // long-lived response the connect-time gate could not reach.
@@ -264,9 +186,6 @@ beforeEach(async () => {
   // prove a control, and every other case depends on it being suspended.
   await db.update(tenants).set({ status: 'suspended' }).where(eq(tenants.id, T_SUSPENDED));
   await db.update(tenants).set({ status: 'active' }).where(eq(tenants.id, T_ACTIVE));
-  await db
-    .delete(solutionDeliveries)
-    .where(inArray(solutionDeliveries.tenant_id, [T_SUSPENDED, T_ACTIVE]));
   __setAuthOverridesForTests(undefined);
   __setSseHeartbeatMsForTests(TICK_MS);
   __setRunStreamHeartbeatMsForTests(TICK_MS);
@@ -517,102 +436,3 @@ test('⛔ HOLE 2c: an OPEN /api/runs/:id/stream (LIVE registry branch) is termin
     runRegistry.delete(RUN_LIVE);
   }
 }, 30_000);
-
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-// HOLE 3 — POST /api/delivery/fr-feedback (validateAuth runs; the gate is a structural no-op).
-// ─────────────────────────────────────────────────────────────────────────────────────────────
-
-const FEEDBACK = '/api/delivery/fr-feedback';
-
-async function seedFrDelivery(tenantId: string, solutionId: string, ref: string, actor: string) {
-  const [row] = await db
-    .insert(solutionDeliveries)
-    .values({
-      tenant_id: tenantId,
-      solution_id: solutionId,
-      target_id: null,
-      target_kind: 'fr',
-      initiated_by: actor,
-      status: 'draft_created',
-      external_ref: ref,
-      external_url: `https://fr.example.com/projects/requests/${ref}`,
-      // The ledger's canonical payload is irrelevant to a gate that must refuse before any read;
-      // `as never` keeps the fixture honest about that rather than fabricating a plausible one.
-      payload: {} as never,
-    })
-    .returning();
-  return row!;
-}
-
-function asFrWriter(): void {
-  __setAuthOverridesForTests({ validateAuth: async () => frWriter });
-}
-
-test('⛔ HOLE 3 NON-VACUITY: validateAuth alone does NOT refuse the fr SA on a suspended tenant', async () => {
-  // This is the whole reason hole 3 existed, asserted rather than asserted-about-in-a-comment. The
-  // SA token is claim-only and carries no `tenant_id`, so `assertTenantActive` resolves a null
-  // tenant and returns without reading `tenants` at all. Passing this guard is therefore NOT
-  // evidence that suspension was checked — the route must check the tenant it acts on.
-  asFrWriter();
-  const user = await validateAuth(new Request('http://t/api/delivery/fr-feedback'));
-  expect(user.tenantId).toBeUndefined();
-});
-
-test('⛔ HOLE 3: fr-feedback for a SUSPENDED tenant → 403 tenant_suspended, and the row is untouched', async () => {
-  asFrWriter();
-  await seedFrDelivery(T_SUSPENDED, SOL_SUSPENDED, 'pr-susp', U_SUSPENDED);
-  const res = await call('POST', FEEDBACK, {
-    project_request_id: 'pr-susp',
-    fr_project_id: 'fr-proj-susp',
-    tenant_id: T_SUSPENDED,
-  });
-  expect(res.status).toBe(403);
-  // The CODE, not the status: `fr_feedback_forbidden`, `delivery_not_found` and
-  // `delivery_solution_mismatch` are all reachable refusals on this route.
-  expect(((await res.json()) as { error: string }).error).toBe('tenant_suspended');
-
-  const [row] = await db
-    .select()
-    .from(solutionDeliveries)
-    .where(eq(solutionDeliveries.external_ref, 'pr-susp'));
-  expect(row!.status).toBe('draft_created'); // no write reached the ledger
-  expect(row!.fr_project_id).toBeNull();
-});
-
-test('HOLE 3 NEGATIVE CONTROL: the identical post on an ACTIVE tenant promotes normally', async () => {
-  // Kills the "refuse every fr-feedback" mutation, which passes the case above perfectly.
-  asFrWriter();
-  await seedFrDelivery(T_ACTIVE, SOL_ACTIVE, 'pr-active', U_ACTIVE);
-  const res = await call('POST', FEEDBACK, {
-    project_request_id: 'pr-active',
-    fr_project_id: 'fr-proj-active',
-    tenant_id: T_ACTIVE,
-  });
-  expect(res.status).toBe(200);
-  const [row] = await db
-    .select()
-    .from(solutionDeliveries)
-    .where(eq(solutionDeliveries.external_ref, 'pr-active'));
-  expect(row!.status).toBe('promoted');
-});
-
-test('HOLE 3: the gate judges the BODY tenant, not the caller — a suspended body tenant loses', async () => {
-  // The route's authority is `body.tenant_id` (it is what `withTenantDb` binds and what the WHERE
-  // matches), so that is what must be judged. Nothing about the SA changes between this case and
-  // the control above.
-  asFrWriter();
-  await seedFrDelivery(T_SUSPENDED, SOL_SUSPENDED, 'pr-body', U_SUSPENDED);
-  await seedFrDelivery(T_ACTIVE, SOL_ACTIVE, 'pr-body-active', U_ACTIVE);
-  const refused = await call('POST', FEEDBACK, {
-    project_request_id: 'pr-body',
-    fr_project_id: 'x',
-    tenant_id: T_SUSPENDED,
-  });
-  const allowed = await call('POST', FEEDBACK, {
-    project_request_id: 'pr-body-active',
-    fr_project_id: 'y',
-    tenant_id: T_ACTIVE,
-  });
-  expect(refused.status).toBe(403);
-  expect(allowed.status).toBe(200);
-});

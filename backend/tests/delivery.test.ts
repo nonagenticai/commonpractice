@@ -130,7 +130,7 @@ test('POST /api/delivery-targets/:id/test → 404 for an unknown target', async 
 
 test('tenant B never sees tenant A connectors (app-layer scope)', async () => {
   as(adminA);
-  await call('POST', '/api/delivery-targets', { kind: 'fr', name: 'A-only' });
+  await call('POST', '/api/delivery-targets', { kind: 'jira', name: 'A-only' });
 
   as(adminB);
   const resB = await call('GET', '/api/delivery-targets');
@@ -170,7 +170,7 @@ test('PUT without credentials keeps the stored blob; PUT with credentials rotate
 test('duplicate name in the same tenant → 409', async () => {
   as(adminA);
   await call('POST', '/api/delivery-targets', { kind: 'jira', name: 'Dup' });
-  const res = await call('POST', '/api/delivery-targets', { kind: 'fr', name: 'Dup' });
+  const res = await call('POST', '/api/delivery-targets', { kind: 'jira', name: 'Dup' });
   expect(res.status).toBe(409);
 });
 
@@ -183,7 +183,7 @@ test('a non-tenant_admin is forbidden (403)', async () => {
 test("DELETE another tenant's connector → 404 (scope); own → ok", async () => {
   as(adminA);
   const created = (await (
-    await call('POST', '/api/delivery-targets', { kind: 'fr', name: 'DelMe' })
+    await call('POST', '/api/delivery-targets', { kind: 'jira', name: 'DelMe' })
   ).json()) as { target: { id: string } };
   const id = created.target.id;
 
@@ -200,6 +200,54 @@ test('POST rejects an unknown kind (422)', async () => {
   as(adminA);
   const res = await call('POST', '/api/delivery-targets', { kind: 'gitlab', name: 'x' });
   expect(res.status).toBe(422);
+});
+
+test('POST rejects the retired fr kind (422) — no new fr connector can be created', async () => {
+  as(adminA);
+  const res = await call('POST', '/api/delivery-targets', { kind: 'fr', name: 'Old bridge' });
+  expect(res.status).toBe(422);
+  const rows = await db.select().from(deliveryTargets).where(eq(deliveryTargets.tenant_id, A));
+  expect(rows.length).toBe(0);
+});
+
+test('GET /api/delivery-targets omits a historical fr connector row', async () => {
+  as(adminA);
+  await db.insert(deliveryTargets).values({
+    tenant_id: A,
+    kind: 'fr',
+    name: 'Legacy fr',
+    base_url: 'http://fr-backend.fr.svc:8888',
+    enabled: true,
+  });
+  await call('POST', '/api/delivery-targets', { kind: 'jira', name: 'Current Jira' });
+
+  const res = await call('GET', '/api/delivery-targets');
+  expect(res.status).toBe(200);
+  const names = ((await res.json()) as { targets: { name: string; kind: string }[] }).targets.map(
+    (t) => `${t.kind}:${t.name}`,
+  );
+  expect(names).toEqual(['jira:Current Jira']);
+});
+
+test('POST /api/delivery-targets/:id/test on a historical fr connector → 200 ok:false typed refusal', async () => {
+  as(adminA);
+  const [row] = await db
+    .insert(deliveryTargets)
+    .values({
+      tenant_id: A,
+      kind: 'fr',
+      name: 'Legacy fr test',
+      base_url: 'http://fr-backend.fr.svc:8888',
+      enabled: true,
+    })
+    .returning({ id: deliveryTargets.id });
+
+  const res = await call('POST', `/api/delivery-targets/${row!.id}/test`);
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { ok: boolean; code: string; detail: string };
+  expect(body.ok).toBe(false);
+  expect(body.code).toBe('delivery_target_not_configured');
+  expect(body.detail).toContain('retired');
 });
 
 test('GET deliveries for a solution: own tenant → empty list; other tenant → 404', async () => {

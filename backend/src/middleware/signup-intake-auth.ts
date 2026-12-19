@@ -3,7 +3,7 @@
 // The nonagentic.ai website backend and the signup chat call intake SERVER-SIDE with a Keycloak
 // client-credentials token from a dedicated portal-realm client (default `cp-signup-intake`) whose
 // service account holds the narrow realm role `cp-signup-intake`. Same shape as
-// middleware/fr-feedback-auth.ts, with two extra conditions:
+// middleware/signup-decider-auth.ts, with two extra conditions:
 //
 //   1. `azp` must be one of `CP_SIGNUP_INTAKE_AZP`. The role alone is not enough: a realm role can be
 //      mapped onto any client (or any user) by mistake, and this door writes rows and pings Telegram.

@@ -9,7 +9,7 @@ export interface User {
   id: string;
   email: string;
   name: string;
-  /** Authorization roles. From Keycloak only `super_admin` (and the fr bridge SA role) is kept; after
+  /** Authorization roles. From Keycloak only `super_admin` and the configured S2S SA roles are kept; after
    *  `hydrateCpIdentity` (services/cp-identity.ts) the CP `tenantRole` is appended when the user
    *  has a home tenant, so the role guards in middleware/admin-guards.ts read one list. */
   roles: string[];

@@ -26,18 +26,16 @@ export type JWKSResolver = JWTVerifyGetKey;
 const TENANT_ROLES = new Set(['member', 'developer', 'tenant_admin']);
 
 /**
- * The realm roles CP honours: `super_admin` (platform staff), the fr→CP bridge service-account
- * role (middleware/fr-feedback-auth.ts), the signup-intake SA role (middleware/signup-intake-auth.ts)
- * and the Telegram signup-decider SA role (middleware/signup-decider-auth.ts). Every other realm role
- * belongs to fr / the shared realm. ⛔ A guard that checks a realm role it does not list here can never
- * pass: the role is stripped before the guard sees it (the decider door shipped that way and 403'd
- * George's first live Telegram tap).
+ * The realm roles CP honours: `super_admin` (platform staff), the signup-intake SA role
+ * (middleware/signup-intake-auth.ts) and the Telegram signup-decider SA role
+ * (middleware/signup-decider-auth.ts). Every other realm role belongs to the shared realm.
+ * ⛔ A guard that checks a realm role it does not list here can never pass: the role is stripped
+ * before the guard sees it (the decider door shipped that way and 403'd George's first live
+ * Telegram tap).
  * Literal rather than imported so this module does not depend on the middleware layer.
  */
 function honouredRealmRoles(): Set<string> {
   const out = new Set(['super_admin']);
-  const writer = config.frFeedback.writerRole;
-  if (writer && !TENANT_ROLES.has(writer)) out.add(writer);
   // The early-access signup intake SA role (middleware/signup-intake-auth.ts). Read live, like the
   // rest of that feature's config.
   const intake = signupIntakeConfig().role;

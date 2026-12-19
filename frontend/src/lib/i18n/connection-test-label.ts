@@ -31,7 +31,7 @@
 //     bundle really is answered by an old pod for the length of the roll (this exact hazard blanked
 //     /governance and was caught only at review in PR #233);
 //   · two sites forward an `HttpError.code` from code spaces this module does not own
-//     (`validateConnectorConfig`, the delivery precheck, `assertFrLicense`) — those are open sets
+//     (`validateConnectorConfig`, the delivery precheck) — those are open sets
 //     by construction, not an oversight. ⚠️ "Does not own" is no longer "does not handle": the two
 //     codes a mistyped connector form actually produces — `bad_config` and `unknown_connector` —
 //     now have cases below, because leaving the ONE refusal a Dutch admin reaches first to the
@@ -70,7 +70,7 @@ export interface ConnectionTestResult {
  * DOM as HTML.
  *
  * ⛔ IT IS NOT DECORATION HERE. Every value it wraps is attacker- or environment-supplied and
- * mixed-script by nature: a Jira display name, an ADO project key, an fr base URL, a model id, and
+ * mixed-script by nature: a Jira display name, an ADO project key, a model id, and
  * above all a raw driver exception. Without isolation, `Could not reach {tool}: {detail}` in Hebrew
  * reorders a latin host:port into nonsense, and a display name containing Arabic swaps the sentence
  * around it.
@@ -306,46 +306,8 @@ export function connectionTestLabel(r: ConnectionTestResult, locale: string): st
 			if (!project) return r.detail;
 			return m.delivery_test_ado_project_not_found({ project: iso(project) });
 		}
-		case 'delivery_test_fr_ok': {
-			const base = str(p, 'base');
-			if (!base) return r.detail;
-			return m.delivery_test_fr_ok({ base: iso(base) });
-		}
-
-		// ── (tenant)/delivery — fr GATE 2, four reasons that used to share ONE code ──────────────
-		// ⛔ THE DEFECT WAS A COLLAPSE, NOT A MISSING TRANSLATION. `assertFrLicense`
-		// (backend/src/services/fr-license.ts) distinguishes four reasons — inactive, app_mismatch,
-		// tenant_mismatch, introspect_unavailable — and gave every one of them the code
-		// `fr_license_required`, carrying the difference ONLY in an English sentence. This screen
-		// reaches them through the same 200-OK catch as `bad_config` (routes/delivery.ts:249-258), so
-		// nothing throws, `errorText` never runs, and the `default` below rendered that English prose
-		// to a Dutch tenant_admin. Four codes now, one sentence each.
-		//
-		// ⚠️ PARAMETERLESS, AND THAT IS A DECISION, NOT AN OMISSION. The only machine fact the old
-		// prose carried is the `app.key` in the app_mismatch case ("commonpractice") — a
-		// licensing-server token the reader can neither recognise nor act on. The action is the same
-		// whatever it says: put an fr licence on this connector. Carrying it would mean a `params`
-		// bag, which `paymentRequired(code, message)` has no slot for and which the 200-OK branch
-		// would drop anyway — the exact plumbing four codes exist to avoid. It stays in `detail`,
-		// which remains the log line and the MCP read.
-		//
-		// ⚠️ NOT `LICENSE_BLOCK_CODES` MEMBERS. A workspace whose CP licence is fine must not be
-		// blanked by the whole-app renewal wall because one connector holds a wrong fr token — see
-		// `$lib/api/fr-license-codes.guard.test.ts`, which pins that absence with its consequence.
-		case 'fr_license_inactive':
-			return m.fr_license_inactive();
-		case 'fr_license_app_mismatch':
-			return m.fr_license_app_mismatch();
-		case 'fr_license_tenant_mismatch':
-			return m.fr_license_tenant_mismatch();
-		case 'fr_license_unavailable':
-			return m.fr_license_unavailable();
-
 		default:
 			// An unknown code, or NO code at all (an old pod). See the header — never blank.
-			// ⚠️ `fr_license_required`, the collapsed code these four replaced, lands HERE for the
-			// length of a roll and renders its English `detail`. Deliberate: worse than Dutch, far
-			// better than blank.
 			return r.detail;
 	}
 }

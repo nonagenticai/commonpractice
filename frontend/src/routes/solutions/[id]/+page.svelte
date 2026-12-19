@@ -286,9 +286,8 @@
 
 	// ── Forward to delivery (Phase 5B/5C — tenant_admin only) ────────────────────────────────
 	// A tenant_admin can forward this solution to a configured backlog connector. Jira + Azure DevOps
-	// create a real issue / work item; fr (Target B, 5D, now live) creates a DRAFT project_request a
-	// human approves in fr before fr/n8n/kanban act.
-	const FORWARDABLE_KINDS = ['jira', 'azure_devops', 'fr'];
+	// create a real issue / work item. (The internal fr bridge was retired 2026-12-19.)
+	const FORWARDABLE_KINDS = ['jira', 'azure_devops'];
 	let backlogTargets = $state<DeliveryTarget[]>([]);
 	let deliveries = $state<Delivery[]>([]);
 	let selectedTargetId = $state('');

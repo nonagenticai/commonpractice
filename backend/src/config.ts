@@ -827,42 +827,6 @@ export const config = {
     platformTenantId: (process.env.INFERENCE_PLATFORM_TENANT_ID || '').trim().toLowerCase(),
   },
 
-  // ---- Phase 5 / 5D: the fr internal-bridge delivery target (Target B, Spec Parts 5/6) ----
-  // CP forwards a solution to fr as a DRAFT project_request a human approves before fr/n8n/kanban
-  // act. This block is the CP-side wiring for that path. It is LIVE ('fr' ∈ SUPPORTED_FORWARD_KINDS,
-  // routes/delivery.ts) now that the fr-side receiver + the `commonpractice-bridge` portal-realm SA
-  // exist; validateProductionConfig requires the sa.* creds + a Gate-2 introspect URL in prod.
-  //   baseUrl            → UNUSED at runtime — the adapter posts to the per-connector target.base_url,
-  //     not this. Kept only as documentation of the intended fr ingress base; not prod-validated.
-  //   licenseIntrospectUrl → optional override; '' = reuse license.introspectUrl (the introspect
-  //     endpoint validates ANY app's token — app.key comes back in the response — so one URL serves
-  //     both gates; only set this if fr ever fronts a distinct licenses service).
-  //   licenseAppKeys     → Gate 2 accepts an fr license token only if its introspected app.key is in
-  //     this set (the tenant's fr/kanban/n8n entitlement).
-  //   sa.*               → the `commonpractice-bridge` portal-realm confidential service account
-  //     (client_credentials). Its JWT is the caller identity (project-request-writer) on the POST;
-  //     X-Tenant-Id carries the resolved tenant uuid (CP asserts it, trusted via the SA), NOT the
-  //     license token — see host/delivery/fr.ts (PLAN-PHASE5.D go-live, Design A).
-  fr: {
-    baseUrl: process.env.FR_BASE_URL || '',
-    licenseIntrospectUrl: process.env.FR_LICENSE_INTROSPECT_URL || '',
-    licenseAppKeys: parseList(process.env.FR_LICENSE_APP_KEYS, ['fr', 'kanban', 'n8n']),
-    sa: {
-      tokenUrl: process.env.FR_BRIDGE_TOKEN_URL || '',
-      clientId: process.env.FR_BRIDGE_CLIENT_ID || 'commonpractice-bridge',
-      clientSecret: process.env.FR_BRIDGE_CLIENT_SECRET || '',
-    },
-  },
-
-  // ---- Phase 5.1: fr→CP promotion feedback (the inbound half of the loop) ----
-  // When fr promotes a CP-originated project_request, fr POSTs the new fr_project_id
-  // to POST /api/delivery/fr-feedback. That call is authed by fr's portal SA
-  // (fr-backend) carrying this realm role; CP validates the JWT with the SAME portal
-  // JWKS it uses for user tokens (services/keycloak.ts) — so no new secret/config is
-  // prod-required. writerRole is the realm role the inbound JWT must carry.
-  frFeedback: {
-    writerRole: process.env.FR_FEEDBACK_WRITER_ROLE || 'delivery-feedback-writer',
-  },
 } as const;
 
 // ---- Self-serve storage connectors: MinIO bucket-notification auto-registration ----
@@ -926,21 +890,6 @@ export interface SignupIntakeConfig {
   /** CP_SIGNUP_INTAKE_ISSUER — the ONE issuer the intake token must come from (default KEYCLOAK_ISSUER).
    *  Realm-per-app P1 flips this to secure-apps per client; it must also be in KEYCLOAK_TRUSTED_ISSUERS. */
   issuer: string;
-}
-
-/**
- * The fr -> CP promotion-feedback door (POST /api/delivery/fr-feedback, middleware/fr-feedback-auth.ts).
- * Realm-per-app P7 chain C: fr's service token moves portal -> secure-apps, so the door pins a LIST of
- * issuers (FR_FEEDBACK_ISSUER, CSV, default [KEYCLOAK_ISSUER]) — both while fr flips, then the old one
- * is dropped — and the client (FR_FEEDBACK_AZP, default fr-backend) so a role mis-mapped onto some
- * other client of a listed realm still cannot post. Read live (tests toggle it).
- */
-export function frFeedbackDoorConfig(): { issuers: string[]; allowedAzp: string[]; role: string } {
-  return {
-    issuers: parseList(process.env.FR_FEEDBACK_ISSUER, [keycloakIssuer]).map((s) => s.replace(/\/+$/, '')),
-    allowedAzp: parseList(process.env.FR_FEEDBACK_AZP, ['fr-backend']),
-    role: (process.env.FR_FEEDBACK_WRITER_ROLE || 'delivery-feedback-writer').trim(),
-  };
 }
 
 export function signupIntakeConfig(): SignupIntakeConfig {
@@ -1191,7 +1140,6 @@ export function validateProductionConfig(cfg = config): void {
     for (const [name, iss] of [
       ['CP_SIGNUP_INTAKE_ISSUER', signupIntakeConfig().issuer],
       ['CP_SIGNUP_DECIDER_ISSUER', signupDeciderConfig().issuer],
-      ...frFeedbackDoorConfig().issuers.map((i) => ['FR_FEEDBACK_ISSUER', i] as const),
     ] as const) {
       if (!trusted.includes(iss)) missing.push(`${name} (${iss} is not in KEYCLOAK_TRUSTED_ISSUERS)`);
     }
@@ -1216,17 +1164,6 @@ export function validateProductionConfig(cfg = config): void {
     if (!cfg.license.sa.clientSecret) {
       missing.push('LICENSE_SA_CLIENT_SECRET (license issuance enabled)');
     }
-  }
-  // Phase 5 / 5D: the fr-bridge is LIVE ('fr' ∈ SUPPORTED_FORWARD_KINDS, routes/delivery.ts). Every fr
-  // forward mints the commonpractice-bridge SA JWT (the project-request-writer caller identity) and runs
-  // Gate 2 against the connector's stored fr license token. Without the SA creds the forward can't
-  // authenticate; without an introspect URL Gate 2 fails-closed (402) on every fr forward. Required in
-  // prod. NB: NOT FR_BASE_URL — the adapter posts to the per-connector target.base_url, not config.fr.baseUrl.
-  if (!cfg.fr.sa.tokenUrl) missing.push('FR_BRIDGE_TOKEN_URL (fr bridge live)');
-  if (!cfg.fr.sa.clientId) missing.push('FR_BRIDGE_CLIENT_ID (fr bridge live)');
-  if (!cfg.fr.sa.clientSecret) missing.push('FR_BRIDGE_CLIENT_SECRET (fr bridge live)');
-  if (!cfg.fr.licenseIntrospectUrl && !cfg.license.introspectUrl) {
-    missing.push('FR_LICENSE_INTROSPECT_URL or LICENSE_INTROSPECT_URL (fr Gate 2)');
   }
   // ⛔ PRODUCTION NEVER RUNS ON THE MOCK LLM. `llm.mode` falls back to 'mock' for ANY value but
   // 'openai_compatible' (a typo, a stale `LLM_MODE=anthropic`, an unset var), and the mock answers

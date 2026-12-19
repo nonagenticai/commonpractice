@@ -44,7 +44,7 @@ function codeOf(err: unknown): string | undefined {
  * one — is a COMPILE error instead of a silent fallthrough to the generic "Forbidden".
  *
  * Sources (backend): middleware/admin-guards.ts, middleware/license-gate.ts,
- * middleware/tenant-status-gate.ts, middleware/fr-feedback-auth.ts, services/user-service.ts,
+ * middleware/tenant-status-gate.ts, services/user-service.ts,
  * blocks/authoring-service.ts, routes/{flows,ontology,challenges,connectors}.ts, ai/mcp/tools.ts.
  *
  * NOTE: `HttpError.code` is a bare `string` backend-side, so this union is a convention, not an
@@ -63,7 +63,6 @@ export type ForbiddenCode =
 	| 'tenant_suspended'
 	| 'tenant_admin_required'
 	| 'tenant_scope_mismatch'
-	| 'fr_feedback_forbidden'
 	| 'data_manager_required'
 	| 'ontology_manager_required'
 	| 'flow_not_owner'
@@ -145,7 +144,6 @@ const FORBIDDEN_MESSAGES: Record<ForbiddenCode, () => string> = {
 	// may not approve their own card — "two reviewers approved this" means nothing if one of them
 	// wrote the code.
 	self_review_not_allowed: () => m.error_self_review_not_allowed(),
-	fr_feedback_forbidden: () => m.error_fr_feedback_forbidden(),
 	// ⛔ THE WORKSPACE MUST BRING ITS OWN LLM KEY AND HAS NOT — backend/src/services/byo-posture.ts
 	// (`TenantByoKeyRequiredError`, code `llm_byo_key_required`). A `byo_required` tenant pays the
 	// provider directly and is invoiced only a markup, so every path that would quietly fall back to
@@ -245,7 +243,7 @@ const LICENSE_MESSAGES: Record<LicenseCode, () => string> = {
 	// sends a member to a billing screen to renew a licence that is paid, current and working for
 	// their colleagues. Nothing on screen would reveal the mistake. The only repair is an
 	// administrator assigning them a seat, so the copy names that person and that gesture, and
-	// says "renew" nowhere. Same failure shape as `license_unreadable` and the fr connector codes
+	// says "renew" nowhere. Same failure shape as `license_unreadable`
 	// below: an accurate block beats an accusation-shaped default.
 	license_seat_required: () => m.error_license_seat_required()
 };
@@ -261,34 +259,6 @@ export const KNOWN_LICENSE_CODES: readonly string[] = [
 	...(Object.keys(LICENSE_MESSAGES) as LicenseCode[]),
 	'license_required'
 ];
-
-/**
- * The fr connector's Gate-2 402s — A DIFFERENT LICENCE FROM THE ONE ABOVE, and that is the defect.
- *
- * ⛔ WHAT WENT WRONG. `precheckTarget` (backend/src/routes/delivery.ts) runs on three paths. On the
- * Test button (`:249`) the refusal is caught and answered HTTP 200, and `i18n/connection-test-label.ts`
- * owns it. On FORWARD (`:696`) and RETRY (`:816`) it escapes as a genuine 402 and lands here — where
- * the code was unknown, so `licenseOrPermissionMessage` returned its documented default:
- * `m.error_license_required()`, "Your workspace doesn't have an active Common Practice license."
- *
- * That is not an untranslated sentence, it is a FALSE one. The reader's workspace licence is fine;
- * a delivery connector's stored fr token is not. It sends a tenant_admin to the billing screen to
- * fix something that is not broken, and unlike English-instead-of-Dutch there is nothing on screen
- * to reveal the mistake. Consulted BEFORE `LICENSE_MESSAGES` so the connector's answer wins.
- *
- * ⚠️ DELIBERATELY NOT IN `KNOWN_LICENSE_CODES` NOR IN `LICENSE_BLOCK_CODES`. Those two describe the
- * WORKSPACE's Common Practice entitlement — block set membership raises the whole-app renewal wall
- * (`stores/licenseGate.svelte.ts:55-72`). One misconfigured connector must never take a paying
- * workspace offline. Same category as `license_app_mismatch`/`license_tenant_mismatch`, which are
- * 403 for exactly this reason (`licenseGate.svelte.ts:50-53`). Pinned in
- * `fr-license-codes.guard.test.ts`, with the consequence spelled out beside the assertion.
- */
-const FR_LICENSE_MESSAGES: Record<string, () => string> = {
-	fr_license_inactive: () => m.fr_license_inactive(),
-	fr_license_app_mismatch: () => m.fr_license_app_mismatch(),
-	fr_license_tenant_mismatch: () => m.fr_license_tenant_mismatch(),
-	fr_license_unavailable: () => m.fr_license_unavailable()
-};
 
 /**
  * The 503 codes the SPA has COPY for — today exactly ONE (`tenant_status_unavailable`), and it is a
@@ -1712,18 +1682,11 @@ export function licenseOrPermissionMessage(err: unknown): string | null {
 	if (status === 409 && codeOf(err) === 'seat_limit_reached') return m.error_seat_limit_reached();
 	if (status === 402) {
 		const code = codeOf(err);
-		// ⛔ THE CONNECTOR'S LICENCE IS CHECKED FIRST, AND THE ORDER IS THE FIX. An fr Gate-2 refusal
-		// is about ONE delivery connector's stored fr token; the default below is about the READER'S
-		// workspace. Falling through accused a paying customer of an expired Common Practice licence
-		// and pointed them at the wrong screen. See `FR_LICENSE_MESSAGES`.
-		const fr = code ? FR_LICENSE_MESSAGES[code] : undefined;
-		if (fr) return fr();
 		const known =
 			code && Object.prototype.hasOwnProperty.call(LICENSE_MESSAGES, code)
 				? LICENSE_MESSAGES[code as LicenseCode]
 				: undefined;
-		// license_required + any other 402 → the generic "no active license" copy. `fr_license_required`
-		// — the collapsed code the four replaced — still lands here for the length of a roll.
+		// license_required + any other 402 → the generic "no active license" copy.
 		return known ? known() : m.error_license_required();
 	}
 	if (status === 403) {
@@ -1993,10 +1956,6 @@ export const NOT_LOCALIZED_CODES: ReadonlyMap<string, string> = new Map([
 		'no_secret',
 		'service-to-service: MinIO webhook ingress, no browser path (routes/connectors.ts:931 on POST /api/connectors/events, registered :1058; frontend/src never fetches that path)'
 	],
-	[
-		'delivery_solution_mismatch',
-		'service-to-service: POST /api/delivery/fr-feedback, fr portal service account behind requireFrFeedbackWriter, no browser caller (routes/delivery.ts:867)'
-	],
 	// ⛔ THESE TWO ARRIVED HERE FROM THE OTHER DIRECTION, AND THE CORRECTION IS THE POINT. Both were
 	// listed under `── tenant-admin screens ──` as "deferred: …, tenant-admin only" — a reason that
 	// asserts REACHABILITY and is wrong for both. Writing localized copy for them was started and
@@ -2005,7 +1964,7 @@ export const NOT_LOCALIZED_CODES: ReadonlyMap<string, string> = new Map([
 	// which is the same failure this register exists to prevent, wearing the fix's clothes.
 	[
 		'delivery_target_kind_unsupported',
-		"unreachable: `SUPPORTED_FORWARD_KINDS` (routes/delivery.ts:402) is ['jira','azure_devops','fr'] — byte-identical to the WHOLE `delivery_target_kind` pg enum (db/schema.ts:1962), and `target.kind` is read from that column. So `!includes(target.kind)` at :692/:749 is always false and no row can trip the gate. It is defence-in-depth for the day a FOURTH kind is added to the enum; measured 2026-08-24, and the old reason ('deferred: /solutions/[id] forward/retry, tenant-admin only') claimed a reachability the schema forbids"
+		'unreachable: the `delivery_target_kind` pg enum holds only jira, azure_devops and the retired historical fr value; routes/delivery.ts SUPPORTED_FORWARD_KINDS is [jira, azure_devops] and retired fr rows are refused with delivery_target_not_configured (which is catalogued), while GET /api/delivery-targets omits them. So only a future fourth enum value could trip this gate; it is defence-in-depth'
 	],
 	[
 		'platform_role_forbidden',

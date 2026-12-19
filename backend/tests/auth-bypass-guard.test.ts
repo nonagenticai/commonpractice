@@ -171,15 +171,6 @@ function prodCfgFromEnv(): typeof config {
         image: 'registry.example/commonpractice-runner:test',
       },
     },
-    fr: {
-      ...config.fr,
-      licenseIntrospectUrl: 'https://licenses.example.com/license/introspect',
-      sa: {
-        tokenUrl: 'https://auth.example/realms/portal/protocol/openid-connect/token',
-        clientId: 'commonpractice-bridge',
-        clientSecret: 'shh',
-      },
-    },
   } as typeof config;
 }
 

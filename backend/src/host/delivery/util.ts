@@ -1,5 +1,5 @@
 // src/host/delivery/util.ts — Phase 5C. Shared helpers for the delivery adapters (Jira / Azure
-// DevOps / fr), kept here so no adapter has to import a sibling adapter. The target APIs all
+// DevOps), kept here so no adapter has to import a sibling adapter. The target APIs all
 // return a JSON (or, on a 5xx, an HTML) body we persist into `solution_deliveries.response`
 // jsonb — these helpers make that storage safe and bounded.
 

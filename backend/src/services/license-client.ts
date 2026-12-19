@@ -83,7 +83,7 @@ export class LicenseClientError extends Error {
  * the CALLER. Identity is the only honest discriminator.
  *
  * Deliberately a SUBCLASS: every existing `instanceof LicenseClientError` fail-closed path (the gate,
- * services/fr-license.ts) keeps working unchanged, and `status` stays 500 so nothing that logs it
+ * other callers) keeps working unchanged, and `status` stays 500 so nothing that logs it
  * changes shape.
  */
 export class LicenseIntrospectNotConfiguredError extends LicenseClientError {
