@@ -1,5 +1,5 @@
 // src/lib/i18n/connection-test-label.test.ts — the switch, driven against the REAL compiled
-// catalog, plus the contract with the six backend files that produce the codes.
+// catalog, plus the contract with the backend files that produce the codes.
 //
 // ⛔ WHY THE REAL CATALOG. The three render specs beside this prove WHICH key each code chooses;
 // if this file stubbed the catalog too, nothing anywhere would notice that a key was added to the
@@ -50,7 +50,6 @@ const CASES: Case[] = [
 	{ code: 'delivery_test_ado_ok', params: { project: 'Claims' } },
 	{ code: 'delivery_test_ado_unauthorized' },
 	{ code: 'delivery_test_ado_project_not_found', params: { project: 'Claims' } },
-	{ code: 'delivery_test_fr_ok', params: { base: 'https://fr.example.com' } },
 
 	// ── the REFUSAL family, which had no case at all until this change ─────────────────────────
 	// Reproduced live against main: POST /api/connectors/test with a postgres config missing `url`
@@ -111,7 +110,7 @@ describe('every code becomes a real sentence — never a token, never the server
 		// sit one under the other and `m.bad_config_backslash` twice typechecks perfectly.
 		const outs = CASES.map((c) => connectionTestLabel(res({ code: c.code, params: c.params }), 'nl'));
 		expect(new Set(outs).size).toBe(CASES.length);
-		expect(CASES.length).toBe(26);
+		expect(CASES.length).toBe(25);
 	});
 
 	it('⛔ THE SUCCESS PATH — the counts are grouped in the READER’S locale', () => {
@@ -171,8 +170,7 @@ describe('the fallback never renders blank — a rolling deploy depends on it', 
 			'delivery_test_ado_ok',
 			'delivery_test_jira_ok',
 			'delivery_test_http',
-			'delivery_test_unreachable',
-			'delivery_test_fr_ok'
+			'delivery_test_unreachable'
 		]) {
 			const out = connectionTestLabel(res({ code, params: {} }), 'nl');
 			expect(out, `${code} interpolated an absent field`).toBe(DETAIL);
@@ -271,7 +269,6 @@ describe('RTL: an identifier the product does not constrain is bidi-isolated', (
 		'llm_test_ok',
 		'delivery_test_jira_ok',
 		'delivery_test_ado_ok',
-		'delivery_test_fr_ok',
 		'delivery_test_unreachable',
 		'bad_config/required',
 		'bad_config/percent_escape',
@@ -330,8 +327,7 @@ const SITES = [
 	join(BACKEND, 'src', 'routes', 'connectors.ts'),
 	join(BACKEND, 'src', 'routes', 'llm-settings.ts'),
 	join(BACKEND, 'src', 'host', 'delivery', 'jira.ts'),
-	join(BACKEND, 'src', 'host', 'delivery', 'azure-devops.ts'),
-	join(BACKEND, 'src', 'host', 'delivery', 'fr.ts')
+	join(BACKEND, 'src', 'host', 'delivery', 'azure-devops.ts')
 ];
 
 /** Every literal `code: '…'` / `code: cond ? 'a' : 'b'` a test endpoint can answer with. */
@@ -419,26 +415,8 @@ const FORWARDED = [
 	'not_select'
 ];
 
-/**
- * The fr Gate-2 family — forwarded like the five above, but from a DIFFERENT branch and proven a
- * DIFFERENT way, which is exactly why it is a separate list.
- *
- * `routes/delivery.ts:249-258` (not `routes/connectors.ts`) catches the precheck's `HttpError` and
- * answers HTTP 200 `{ok:false, code: e.code, detail}`. And these codes are NOT `badRequest(...)`
- * literals — they are the values of `FR_LICENSE_CODE` in `services/fr-license.ts`, read dynamically
- * as `paymentRequired(err.code, …)`. So `thrownCodes()`, which scrapes `badRequest('…')` out of the
- * two connector files, is structurally incapable of proving them; putting them in `FORWARDED` would
- * have made that proof assert something it never checked.
- */
-const FORWARDED_FR = [
-	'fr_license_inactive',
-	'fr_license_app_mismatch',
-	'fr_license_tenant_mismatch',
-	'fr_license_unavailable'
-];
-
 describe('the switch enumerates the backend’s codes, not a snapshot of them', () => {
-	it('⛔ the scan is not vacuous — it really read all five backend files', () => {
+	it('⛔ the scan is not vacuous — it really read all four backend files', () => {
 		// Pinned to the EXACT set. A scan that silently matched nothing would make the comparison
 		// below pass against an empty set — the failure mode this repo keeps catching. A SEVENTEENTH
 		// code the frontend has never heard of is as much a break as a missing one.
@@ -449,34 +427,10 @@ describe('the switch enumerates the backend’s codes, not a snapshot of them', 
 		// by construction cannot see them; `FORWARDED` names them and `thrownCodes()` proves they
 		// exist. The `16` stays a pin on the RETURN sites alone: if a route starts returning
 		// `bad_config` as a literal, this number moves and someone re-reads this file.
-		expect(backendCodes().size).toBe(16);
-		expect([...new Set([...backendCodes(), ...FORWARDED, ...FORWARDED_FR])].sort()).toEqual(
+		expect(backendCodes().size).toBe(15);
+		expect([...new Set([...backendCodes(), ...FORWARDED])].sort()).toEqual(
 			[...handledCodes()].sort()
 		);
-	});
-
-	it('⛔ the fr Gate-2 codes are REAL — they are minted in services/fr-license.ts', () => {
-		// The `FORWARDED_FR` counterpart of the `thrownCodes()` proof below: without it that list is
-		// an assertion about itself, and an invented `fr_license_typo` would render a catalog sentence
-		// for a refusal the backend cannot produce.
-		const src = readFileSync(join(BACKEND, 'src', 'services', 'fr-license.ts'), 'utf8');
-		expect(src.length, 'fr-license.ts read as empty — this proves nothing').toBeGreaterThan(500);
-		for (const c of FORWARDED_FR) expect(src, `${c} is not minted`).toContain(`'${c}'`);
-		// ⛔ AND THE COLLAPSED CODE IS GONE. One code for four reasons was the defect: the reason
-		// survived only in an English sentence, which is the one thing the browser cannot localize.
-		expect(
-			src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ''),
-			'services/fr-license.ts still emits the collapsed `fr_license_required` outside a comment'
-		).not.toContain('fr_license_required');
-	});
-
-	it('⛔ the delivery forwarding branch that carries the fr codes still exists', () => {
-		// The premise of the test above, mirroring the `routes/connectors.ts` check below. If this
-		// catch is ever changed to re-throw, the fr refusals become a 4xx that `errorText` owns and
-		// these four cases become dead copy.
-		const src = readFileSync(join(BACKEND, 'src', 'routes', 'delivery.ts'), 'utf8');
-		expect(src).toContain('code: e.code');
-		expect(src).toContain('paymentRequired(err.code');
 	});
 
 	it('⛔ the forwarded codes are REAL — they are thrown by the files this module claims', () => {
@@ -554,10 +508,9 @@ describe('the switch enumerates the backend’s codes, not a snapshot of them', 
 		const keys = Object.keys(en);
 		for (const k of referencedKeys()) expect(keys, `${k} has no catalog key`).toContain(k);
 		// Non-vacuity: a scan that matched nothing would iterate an empty set and pass.
-		// ⚠️ 29 → 33: the four `fr_license_*` keys. MEASURED off the scan, not incremented — this is
-		// the same `m.<key>(` regex the assertion above runs, so a miscount here would silently weaken
-		// the non-vacuity guard rather than fail.
-		expect(referencedKeys().size).toBe(33);
+		// MEASURED off the scan (the fr Gate-2 keys and delivery_test_fr_ok were removed with the
+		// 2026-12-19 fr retirement): 33 → 28.
+		expect(referencedKeys().size).toBe(28);
 		// …and the sixteen one-sentence codes ARE still keyed by their own name, which is the house
 		// convention the eighteen `*-label` modules beside this one all follow.
 		for (const code of handledCodes()) {

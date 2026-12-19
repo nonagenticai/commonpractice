@@ -58,7 +58,7 @@ function resolver(): Resolver {
  * and `stores/licenseGate.svelte.ts` raises a whole-app renewal wall for the codes in
  * `LICENSE_BLOCK_CODES`. This workspace's licence is fine; it is a per-tenant SPEND POSTURE that is
  * unsatisfied. Routing it to 402 would take a paying workspace offline over a missing API key, the
- * same failure the `fr_license_*` family is kept out of `LICENSE_BLOCK_CODES` to avoid.
+ * same failure a connector-specific licence refusal is kept out of `LICENSE_BLOCK_CODES` to avoid.
  *
  * ⚠️ `llm_` PREFIXED so it cannot be mistaken for the licence-seat family. `license_seat_required`
  * is about a PERSON's seat; this is about a WORKSPACE's credential.

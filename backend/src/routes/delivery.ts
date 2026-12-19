@@ -1,6 +1,6 @@
 // src/routes/delivery.ts — Phase 5 / 5A: per-tenant delivery-connector config + the delivery ledger.
 //
-// A tenant_admin configures their external backlog connectors (Jira / Azure DevOps / fr) here; the
+// A tenant_admin configures their external backlog connectors (Jira / Azure DevOps) here; the
 // actual "Forward to delivery" dispatch (the adapters + POST /forward) lands in 5B/5C/5D. Mirrors
 // the llm-settings secret-form posture: credentials are secret-box encrypted on write, NEVER
 // returned on read (only `hasCredentials`), and a write that omits `credentials` keeps the stored
@@ -13,10 +13,9 @@
 //   • DELETE /api/delivery-targets/:id        — remove a connector
 //   • GET    /api/solutions/:id/deliveries    — this solution's delivery attempts (5B populates them)
 import { z } from 'zod';
-import { and, eq, desc, inArray } from 'drizzle-orm';
+import { and, eq, desc, inArray, ne } from 'drizzle-orm';
 import {
   db,
-  withTenantDb,
   deliveryTargets,
   solutionDeliveries,
   solutions,
@@ -29,8 +28,6 @@ import {
   type Flow,
 } from '../db/client';
 import { requireTenantAdmin } from '../middleware/admin-guards';
-import { requireFrFeedbackWriter } from '../middleware/fr-feedback-auth';
-import { assertTenantNotSuspended } from '../middleware/tenant-status-gate';
 import { recordAudit } from '../host/audit-service';
 import { encryptSecret } from '../host/secret-box';
 import { buildDeliveryPayload } from '../services/delivery-payload';
@@ -43,8 +40,6 @@ import { getSnapshot, type GovernanceSnapshot } from '../host/policy-store';
 import { assertEgressAllowed, EgressBlockedError } from '../host/egress-guard';
 import { deliverJira, assertJiraConfigured, testJiraConnection } from '../host/delivery/jira';
 import { deliverAzureDevOps, assertAzureDevOpsConfigured, testAzureDevOpsConnection } from '../host/delivery/azure-devops';
-import { deliverFr, assertFrConfigured, testFrConnection } from '../host/delivery/fr';
-import { assertFrLicense, FrLicenseError } from '../services/fr-license';
 import { DeliveryConfigError, DeliveryDispatchError } from '../host/delivery/errors';
 import type { DeliveryTargetKind } from '../db/delivery-types';
 import {
@@ -54,7 +49,6 @@ import {
   notFound,
   conflict,
   unprocessable,
-  paymentRequired,
   HttpError,
 } from '../utils/http';
 import { isUniqueViolation } from '../utils/pg-errors';
@@ -73,7 +67,9 @@ const LIVE_DELIVERY_STATUSES = [
   'promoted',
 ] as const;
 
-const kindEnum = z.enum(['jira', 'azure_devops', 'fr']);
+// `fr` is retired (2026-12-19): the enum keeps the value for historical rows, but no new
+// connector may be created for it.
+const kindEnum = z.enum(['jira', 'azure_devops']);
 
 const createSchema = z
   .object({
@@ -83,7 +79,7 @@ const createSchema = z
     projectKey: z.string().max(200).optional(),
     defaultItemType: z.string().max(60).optional(),
     config: z.record(z.string(), z.unknown()).optional(),
-    // The secret blob (Jira {email,apiToken} / ADO {pat} / fr {licenseToken}). Opaque here.
+    // The secret blob (Jira {email,apiToken} / ADO {pat}). Opaque here.
     credentials: z.record(z.string(), z.unknown()).optional(),
     enabled: z.boolean().optional(),
   })
@@ -116,7 +112,9 @@ const listTargets = route(async (req) => {
   const rows = await db
     .select()
     .from(deliveryTargets)
-    .where(eq(deliveryTargets.tenant_id, tenantId))
+    .where(
+      and(eq(deliveryTargets.tenant_id, tenantId), ne(deliveryTargets.kind, 'fr')),
+    )
     .orderBy(desc(deliveryTargets.created_at));
   return jsonResponse({ targets: rows.map(publicTarget) });
 });
@@ -231,8 +229,8 @@ const deleteTarget = route(async (req, id) => {
 });
 
 /** POST /api/delivery-targets/:id/test — verify a saved connector end-to-end without dispatching:
- *  precheck (config + fr license + egress allowlist) then a lightweight authenticated probe
- *  (Jira GET /myself, ADO GET project; fr is fully verified by the precheck's license introspect).
+ *  precheck (config + egress allowlist) then a lightweight authenticated probe (Jira GET /myself,
+ *  ADO GET project).
  *  Returns 200 {ok, detail} in all reachable cases — a config/credential failure is a normal test
  *  result, surfaced as ok:false rather than an HTTP error. */
 const testTarget = route(async (req, id) => {
@@ -248,12 +246,9 @@ const testTarget = route(async (req, id) => {
   try {
     snapshot = await precheckTarget(target);
   } catch (e) {
-    // precheck maps config→422, fr license→402, egress→422 as HttpError; surface as a test result.
-    // ⛔ `e.code` IS ALREADY THE MACHINE TOKEN and is forwarded rather than re-derived — the precheck
-    // codes are the SAME taxonomy the ledger persists (`delivery_target_incomplete`,
-    // `delivery_target_credentials_missing`, the four `egress_*`) plus the fr-licence ones, so the
-    // frontend localizes them through one switch. This branch is the reason `ConnectionTestResult.code`
-    // is `string` and not a literal union: `assertFrLicense` owns part of that code space.
+    // precheck maps config→422, retired/unsupported kind→422, egress→422 as HttpError; surface as
+    // a test result. `e.code` IS ALREADY THE MACHINE TOKEN and is forwarded rather than re-derived
+    // so the frontend localizes it through one switch.
     if (e instanceof HttpError)
       return jsonResponse({ ok: false, code: e.code, detail: e.message ?? e.code });
     throw e;
@@ -261,8 +256,7 @@ const testTarget = route(async (req, id) => {
 
   let result: ConnectionTestResult;
   if (target.kind === 'jira') result = await testJiraConnection(target, snapshot);
-  else if (target.kind === 'azure_devops') result = await testAzureDevOpsConnection(target, snapshot);
-  else result = testFrConnection(target);
+  else result = await testAzureDevOpsConnection(target, snapshot);
   return jsonResponse(result);
 });
 
@@ -396,49 +390,55 @@ async function loadTarget(targetId: string, tenantId: string): Promise<DeliveryT
   return t;
 }
 
-/** The connectors that can actually dispatch a forward. Target A (jira/azure_devops) plus Target B
- *  ('fr', 5D) — un-gated at go-live now that the fr-side receiver + the commonpractice-bridge SA exist
- *  (PLAN-PHASE5.D go-live). The fr branch (precheck Gate 2 + dispatch) was built ready; this is the flip. */
-const SUPPORTED_FORWARD_KINDS: readonly DeliveryTargetKind[] = ['jira', 'azure_devops', 'fr'];
+/** The connectors that can dispatch a forward. The internal `fr` bridge was retired on
+ *  2026-12-19 (deleted Keycloak realm/client, empty `fr` namespace); historical rows keep the
+ *  enum value but the kind is refused before any dispatch. */
+const SUPPORTED_FORWARD_KINDS: readonly DeliveryTargetKind[] = ['jira', 'azure_devops'];
+
+/** Refuse a legacy/retired or unknown connector kind with a typed 422 (never a fallthrough into
+ *  another adapter). `fr` rows are disabled by migration 0125 and omitted from the connector
+ *  list; this is the defence-in-depth refusal for a row that somehow reaches a route enabled. */
+function assertForwardableKind(target: DeliveryTarget): void {
+  if (SUPPORTED_FORWARD_KINDS.includes(target.kind)) return;
+  if (target.kind === 'fr') {
+    throw unprocessable(
+      'delivery_target_not_configured',
+      'That delivery connector was retired and can no longer be used',
+    );
+  }
+  throw unprocessable(
+    'delivery_target_kind_unsupported',
+    `Forwarding to ${target.kind} is not available yet`,
+  );
+}
 
 /** Resolve the per-kind config validator's base URL (the egress target). Throws
  *  DeliveryConfigError on a config gap. Explicit per-kind branches (not a Jira-defaulting ternary)
- *  so un-gating 'fr' can never silently route an fr target through the Jira validator. */
+ *  so a retired/unknown kind can never silently route through the Jira validator. */
 function assertConfiguredBase(target: DeliveryTarget): string {
-  if (target.kind === 'fr') return assertFrConfigured(target).base;
   if (target.kind === 'azure_devops') return assertAzureDevOpsConfigured(target).base;
+  if (target.kind === 'jira') return assertJiraConfigured(target).base;
+  assertForwardableKind(target);
   return assertJiraConfigured(target).base;
 }
 
-/** Config (base_url/project_key/creds) + license (fr Gate 2) + egress (externalHttp/allowlist/SSRF)
- *  precheck for a supported target — runs BEFORE any ledger row is written so a misconfigured /
- *  unlicensed / egress-blocked connector returns 422/402 with no `failed` row to clean up. Returns
- *  the snapshot for the subsequent dispatch. Exported for direct unit testing of the per-kind
- *  branches (incl. fr). The three failure modes are distinct:
- *  config → 422, fr license → 402 (Spec §9), egress → 422. */
+/** Config (base_url/project_key/creds) + egress (externalHttp/allowlist/SSRF) precheck for a
+ *  supported target — runs BEFORE any ledger row is written so a misconfigured / egress-blocked
+ *  connector returns 422 with no `failed` row to clean up. Returns the snapshot for the
+ *  subsequent dispatch. Exported for direct unit testing of the per-kind branches. */
 export async function precheckTarget(target: DeliveryTarget): Promise<GovernanceSnapshot> {
+  assertForwardableKind(target);
   let base: string;
   try {
     base = assertConfiguredBase(target);
   } catch (err) {
     // ⛔ `err.detail` IS THE THIRD ARGUMENT, AND WITHOUT IT THE BROWSER CANNOT SAY MORE THAN THE
-    // CODE. `delivery_target_incomplete` is five sentences and `delivery_target_credentials_invalid`
-    // is six (see host/delivery/errors.ts); `utils/http.ts`'s `route()` spreads `details` both
-    // top-level and under `details`, so the bag reaches `ApiError.details` in the SPA and
-    // `VALIDATION_MESSAGES` picks the right one of the five. The English `message` is unchanged.
+    // CODE. `delivery_target_incomplete` has sentences per field and
+    // `delivery_target_credentials_invalid` per cause (see host/delivery/errors.ts);
+    // `utils/http.ts`'s `route()` spreads `details` both top-level and under `details`, so the bag
+    // reaches `ApiError.details` in the SPA. The English `message` is unchanged.
     if (err instanceof DeliveryConfigError) throw unprocessable(err.code, err.message, err.detail);
     throw err;
-  }
-  // fr Gate 2 (5D): the tenant must separately hold an active fr-family license. Distinct 402,
-  // BEFORE the egress check and any ledger row. (Jira/ADO carry their own per-connector creds.)
-  if (target.kind === 'fr') {
-    try {
-      await assertFrLicense(assertFrConfigured(target).licenseToken, target.tenant_id);
-    } catch (err) {
-      if (err instanceof FrLicenseError) throw paymentRequired(err.code, err.message);
-      if (err instanceof DeliveryConfigError) throw unprocessable(err.code, err.message, err.detail);
-      throw err;
-    }
   }
   const snapshot = await getSnapshot();
   try {
@@ -457,17 +457,16 @@ export async function precheckTarget(target: DeliveryTarget): Promise<Governance
 }
 
 /** Dispatch the payload via the adapter for the target's kind. All adapters share the
- *  `{externalRef, externalUrl, response}` result and the config/dispatch error taxonomy. Explicit
- *  per-kind branches (not a Jira-defaulting ternary) so un-gating 'fr' can never silently route an
- *  fr target through deliverJira. */
+ *  `{externalRef, externalUrl, response}` result and the config/dispatch error taxonomy. */
 function dispatchByKind(
   target: DeliveryTarget,
   payload: DeliveryPayload,
   snapshot: GovernanceSnapshot,
 ): Promise<{ externalRef: string; externalUrl: string; response: Record<string, unknown> }> {
-  if (target.kind === 'fr') return deliverFr(target, payload, snapshot);
   if (target.kind === 'azure_devops') return deliverAzureDevOps(target, payload, snapshot);
-  return deliverJira(target, payload, snapshot);
+  if (target.kind === 'jira') return deliverJira(target, payload, snapshot);
+  assertForwardableKind(target);
+  throw new Error(`unsupported delivery target kind: ${target.kind}`);
 }
 
 /** Insert the 'pending' claim (the live-unique index is the idempotency guard → 23505 → 409),
@@ -540,9 +539,7 @@ async function dispatchDelivery(args: {
   let result: { externalRef: string; externalUrl: string; response: Record<string, unknown> } | undefined;
   try {
     result = await dispatchByKind(target, payload, snapshot);
-    // fr creates a DRAFT a human approves in fr (not a live backlog item) → 'draft_created';
-    // Jira/ADO create the item directly → 'created'. Both are "live" (idempotency index covers
-    // them). fr_project_id stays NULL until fr promotes the draft (5.1 feedback).
+    // Jira/ADO create the item directly → 'created' (live, covered by the idempotency index).
     //
     // AT-LEAST-ONCE, accepted (v1 decision, Phase 5B). The external issue already EXISTS at this
     // point; if this UPDATE fails (DB blip, connection dropped mid-statement) the row falls into
@@ -555,7 +552,7 @@ async function dispatchDelivery(args: {
     const [updated] = await db
       .update(solutionDeliveries)
       .set({
-        status: target.kind === 'fr' ? 'draft_created' : 'created',
+        status: 'created',
         external_ref: result.externalRef,
         external_url: result.externalUrl,
         response: result.response,
@@ -585,9 +582,8 @@ async function dispatchDelivery(args: {
     // Dispatch reached/tried the target and failed (or egress flipped between precheck and
     // send) → persist a 'failed' row + the target's error body; the UI shows it + a retry.
     //
-    // Any OTHER exception — an adapter throwing outside the typed taxonomy (e.g. FrBridgeSaError
-    // from host/delivery/fr.ts resolving the bridge SA token, thrown before that adapter's own
-    // try/catch), or the success-path ledger UPDATE above throwing after a real dispatch — MUST
+    // Any OTHER exception — an adapter throwing outside the typed taxonomy, or the success-path
+    // ledger UPDATE above throwing after a real dispatch — MUST
     // still land here and MUST still terminate the row. 'pending' is a LIVE status (blocks any
     // re-forward to this target via the unique index) and is NOT retriable (retryDelivery only
     // accepts 'failed'/'rejected'), and nothing anywhere sweeps stale 'pending' rows. Re-throwing
@@ -688,12 +684,7 @@ const forwardSolution = route(async (req, id) => {
 
   const ctx = await loadForwardContext(id!, tenantId);
   const target = await loadTarget(target_id, tenantId);
-  if (!SUPPORTED_FORWARD_KINDS.includes(target.kind)) {
-    throw unprocessable(
-      'delivery_target_kind_unsupported',
-      `Forwarding to ${target.kind} is not available yet`,
-    );
-  }
+  assertForwardableKind(target);
   const snapshot = await precheckTarget(target);
 
   const datasets = await resolveChallengeDatasets(ctx.challenge.id, tenantId);
@@ -744,17 +735,12 @@ const retryDelivery = route(async (req, id, deliveryId) => {
   }
 
   const target = await loadTarget(prior.target_id, tenantId);
-  if (!SUPPORTED_FORWARD_KINDS.includes(target.kind)) {
-    throw unprocessable(
-      'delivery_target_kind_unsupported',
-      `Forwarding to ${target.kind} is not available yet`,
-    );
-  }
+  assertForwardableKind(target);
 
   // #174 preserves external_ref/external_url on a 'failed' row when the dispatch itself
   // SUCCEEDED and only the ledger UPDATE afterward threw — the ticket already exists at the
   // target. Re-dispatching here is the EXACT recovery case that preservation exists for, and
-  // would deterministically create a SECOND Jira/ADO/fr ticket. There is nothing external left
+  // would deterministically create a SECOND Jira/ADO ticket. There is nothing external left
   // to do — only our own bookkeeping was wrong — so reconcile the row to its terminal success
   // state in place rather than calling the adapter again. This can never re-orphan the ticket
   // (unlike dropping the #174 preservation would): the ref stays on the row throughout.
@@ -763,7 +749,7 @@ const retryDelivery = route(async (req, id, deliveryId) => {
       const [reconciled] = await db
         .update(solutionDeliveries)
         .set({
-          status: target.kind === 'fr' ? 'draft_created' : 'created',
+          status: 'created',
           error: null,
           updated_at: new Date(),
         })
@@ -827,121 +813,6 @@ const retryDelivery = route(async (req, id, deliveryId) => {
   });
 });
 
-// ── Phase 5.1 — fr→CP promotion feedback (inbound bridge) ───────────────────────────────────
-
-/** Body fr POSTs when it promotes a CP-originated project_request. `project_request_id` is the
- *  join key (== solution_deliveries.external_ref for the fr forward). Lenient (unknown keys
- *  ignored) for forward-compat across fr releases. */
-const frFeedbackSchema = z.object({
-  project_request_id: z.string().min(1).max(200),
-  fr_project_id: z.string().min(1).max(200),
-  tenant_id: z.string().uuid(),
-  cp_solution_id: z.string().uuid().optional(),
-  fr_project_url: z
-    .string()
-    .url()
-    .max(1000)
-    // Stored as `external_url` and rendered as a deep link, so restrict the scheme — a bare
-    // .url() accepts `javascript:` and friends.
-    .refine((u) => /^https?:\/\//i.test(u), 'must be an http(s) URL')
-    .optional(),
-});
-
-/** POST /api/delivery/fr-feedback — fr signals that a forwarded draft was approved & promoted.
- *  SA-authed (the fr-backend SA — portal or secure-apps, FR_FEEDBACK_ISSUER — carrying `delivery-feedback-writer`); NOT a user/tenant_admin
- *  route and NOT Gate-2'd. Matches the fr delivery by (kind='fr', external_ref=project_request_id)
- *  under the body's tenant (RLS GUC), flips draft_created → promoted, stamps fr_project_id + the deep
- *  link. Idempotent (same fr project re-posted → 200 no-op). Unknown ref → 404; lineage mismatch → 409. */
-const frFeedback = route(async (req) => {
-  const caller = await requireFrFeedbackWriter(req);
-  const body = frFeedbackSchema.parse(await readJson(req));
-
-  // ⛔ THE TENANT GATE HAD TO BE RE-ENTERED HERE, BECAUSE ON THIS ROUTE IT IS A STRUCTURAL NO-OP
-  // UPSTREAM. `requireFrFeedbackWriter` authenticates Gate 1 only (realm-per-app P7: it used to call
-  // `validateAuth`, whose `assertTenantActive` was a no-op for it) — the fr-backend service account is
-  // claim-only and carries NO `tenant_id`, so a caller-tenant gate would resolve a null tenant and
-  // check nothing (its documented "no tenant to gate" case). The route then acts on a completely different tenant: the uuid in the request
-  // BODY. Going through an authenticated guard is therefore NOT evidence the gate ran on the
-  // tenant being written — the check has to sit where the acted-on tenant is known.
-  //
-  // Placed after the schema parse (so the id is a validated uuid, not free text) and before
-  // `withTenantDb` — i.e. before the lookup and before the promotion UPDATE. Failing here means
-  // the fr draft stays `draft_created` and fr can re-post the same promotion once the workspace is
-  // reactivated; the route is already idempotent on exactly that retry.
-  //
-  // A 403 IS THE RIGHT SHAPE HERE, unlike the connector webhook: the caller is an authenticated
-  // first-party service account that already knows the tenant id it sent, so there is nothing to
-  // leak, and a machine peer needs a refusal it can log and alert on rather than a silent no-op.
-  await assertTenantNotSuspended(body.tenant_id);
-
-  // Scope all DB work to the asserted tenant (the SA call carries no tenant claim, so the server
-  // pipeline left app.current_tenant unset). RLS then makes a cross-tenant external_ref invisible
-  // → 404, so the SA can only promote a row in the tenant it names.
-  return withTenantDb(body.tenant_id, async () => {
-    const [delivery] = await db
-      .select()
-      .from(solutionDeliveries)
-      .where(
-        and(
-          eq(solutionDeliveries.tenant_id, body.tenant_id),
-          eq(solutionDeliveries.target_kind, 'fr'),
-          eq(solutionDeliveries.external_ref, body.project_request_id),
-        ),
-      )
-      .limit(1);
-    if (!delivery) {
-      throw notFound('delivery_not_found', 'No fr delivery matches that project_request_id');
-    }
-    // Lineage guard: when fr echoes the cp_solution_id, it must match the delivery's solution.
-    if (body.cp_solution_id && delivery.solution_id !== body.cp_solution_id) {
-      throw conflict('delivery_solution_mismatch', 'cp_solution_id does not match the delivery');
-    }
-    // Idempotent: the same promotion re-delivered (fr retries) → no-op 200.
-    if (delivery.status === 'promoted' && delivery.fr_project_id === body.fr_project_id) {
-      return jsonResponse({ delivery_id: delivery.id, status: 'promoted', idempotent: true });
-    }
-
-    const priorResponse =
-      delivery.response && typeof delivery.response === 'object' ? delivery.response : {};
-    const [updated] = await db
-      .update(solutionDeliveries)
-      .set({
-        status: 'promoted',
-        fr_project_id: body.fr_project_id,
-        external_url: body.fr_project_url ?? delivery.external_url,
-        response: {
-          ...(priorResponse as Record<string, unknown>),
-          fr_promotion: {
-            fr_project_id: body.fr_project_id,
-            fr_project_url: body.fr_project_url ?? null,
-          },
-        },
-        updated_at: new Date(),
-      })
-      .where(eq(solutionDeliveries.id, delivery.id))
-      .returning();
-
-    await recordAudit({
-      actorId: null, // machine-to-machine (fr-backend SA) → System actor
-      action: 'solution.delivery.promoted',
-      category: 'deploy',
-      targetType: 'solution_delivery',
-      targetId: delivery.id,
-      result: `fr · ${body.fr_project_id}`,
-      resultTone: 'ok',
-      metadata: {
-        tenantId: body.tenant_id,
-        kind: 'fr',
-        external_ref: body.project_request_id,
-        fr_project_id: body.fr_project_id,
-        sa: caller.subject,
-      },
-    });
-
-    return jsonResponse({ delivery_id: updated!.id, status: updated!.status });
-  });
-});
-
 export function registerDeliveryRoutes(router: Router): void {
   router.add('GET', '/api/delivery-targets', listTargets);
   router.add('POST', '/api/delivery-targets', createTarget);
@@ -951,6 +822,4 @@ export function registerDeliveryRoutes(router: Router): void {
   router.add('GET', '/api/solutions/:id/deliveries', listDeliveries);
   router.add('POST', '/api/solutions/:id/forward', forwardSolution);
   router.add('POST', '/api/solutions/:id/forward/:deliveryId/retry', retryDelivery);
-  // Phase 5.1 — inbound fr→CP promotion feedback (SA-authed, not user-scoped).
-  router.add('POST', '/api/delivery/fr-feedback', frFeedback);
 }

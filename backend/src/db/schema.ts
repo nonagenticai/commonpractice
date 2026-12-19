@@ -2409,11 +2409,12 @@ export type NewOntologyEntitySample = typeof ontologyEntitySamples.$inferInsert;
 
 // ---- Solution-to-delivery (Phase 5 / 5A) ----
 // A tenant_admin "Forward to delivery" pushes a CP solution into the customer's own backlog
-// (Jira / Azure DevOps — the productized primary) or, for internal testing, an fr draft project
-// request. 5A is the scaffolding: the per-tenant connector config + the per-attempt delivery
+// (Jira / Azure DevOps; the internal fr bridge was retired 2026-12-19). 5A is the scaffolding: the per-tenant connector config + the per-attempt delivery
 // ledger. Both tenant-scoped (RLS, migration 0032). Dispatch (the adapters + POST /forward) is
 // 5B/5C/5D. See SPEC-PHASE5-solution-to-delivery.md Parts 3 / 4.1 / 6.
 
+// `fr` is a retired historical value (migration 0125 disabled its rows); kept so existing
+// delivery rows and the pg enum stay intact.
 export const deliveryTargetKindEnum = pgEnum('delivery_target_kind', [
   'jira',
   'azure_devops',
@@ -2431,7 +2432,7 @@ export const deliveryStatusEnum = pgEnum('delivery_status', [
 ]);
 
 // A tenant's configured external backlog connector. Credentials (Jira {email,apiToken} /
-// ADO {pat} / fr {licenseToken}) live encrypted in `credentials_encrypted` (secret-box, like
+// ADO {pat}; historical fr rows carry a retired {licenseToken}) live encrypted in `credentials_encrypted` (secret-box, like
 // tenant_llm_settings.api_key_encrypted) — write-only, never returned by a read endpoint.
 export const deliveryTargets = pgTable(
   'delivery_targets',

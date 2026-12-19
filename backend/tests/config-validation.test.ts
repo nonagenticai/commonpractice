@@ -27,7 +27,6 @@ function prodCfg(over: Partial<{
   userRealmAdminClientSecret: string;
   migrateUrlExplicit: boolean;
   license: Partial<typeof config.license>;
-  fr: Partial<typeof config.fr>;
   llm: Partial<typeof config.llm>;
 }> = {}): typeof config {
   return {
@@ -68,20 +67,8 @@ function prodCfg(over: Partial<{
       },
     },
     license: { ...config.license, ...(over.license ?? {}) },
-    // Phase 5 / 5D: the fr-bridge is live → its SA creds + a Gate-2 introspect URL are prod-required.
-    fr: { ...config.fr, ...FR_OK, ...(over.fr ?? {}) },
   } as typeof config;
 }
-
-/** A fully-provisioned fr-bridge config (Phase 5 / 5D go-live). */
-const FR_OK: Partial<typeof config.fr> = {
-  licenseIntrospectUrl: 'https://licenses.example.com/license/introspect',
-  sa: {
-    tokenUrl: 'https://auth.example/realms/portal/protocol/openid-connect/token',
-    clientId: 'commonpractice-bridge',
-    clientSecret: 'shh',
-  },
-};
 
 /** A fully-provisioned license-issuance SA config (Phase 4 / F.2). */
 const ISSUANCE_OK: Partial<typeof config.license> = {
@@ -207,39 +194,6 @@ test('issuance ON but missing SA creds is rejected in production', () => {
       prodCfg({ license: { ...ISSUANCE_OK, sa: { tokenUrl: 'u', clientId: 'cp', clientSecret: '' } } }),
     ),
   ).toThrow(/LICENSE_SA_CLIENT_SECRET/);
-});
-
-// ---- Phase 5 / 5D: the fr-bridge is live ('fr' ∈ SUPPORTED_FORWARD_KINDS) → its SA creds + a
-// Gate-2 introspect URL are unconditionally prod-required (every fr forward mints the SA JWT + runs Gate 2).
-
-test('fr bridge: a fully-provisioned fr config passes', () => {
-  expect(() => validateProductionConfig(prodCfg())).not.toThrow();
-});
-
-test('fr bridge: missing SA token URL / secret is rejected in production', () => {
-  expect(() =>
-    validateProductionConfig(prodCfg({ fr: { ...FR_OK, sa: { ...FR_OK.sa!, tokenUrl: '' } } })),
-  ).toThrow(/FR_BRIDGE_TOKEN_URL/);
-  expect(() =>
-    validateProductionConfig(prodCfg({ fr: { ...FR_OK, sa: { ...FR_OK.sa!, clientSecret: '' } } })),
-  ).toThrow(/FR_BRIDGE_CLIENT_SECRET/);
-});
-
-test('fr bridge: no Gate-2 introspect URL (neither fr nor license) is rejected in production', () => {
-  expect(() =>
-    validateProductionConfig(prodCfg({ fr: { ...FR_OK, licenseIntrospectUrl: '' } })),
-  ).toThrow(/FR_LICENSE_INTROSPECT_URL or LICENSE_INTROSPECT_URL/);
-});
-
-test('fr bridge: license.introspectUrl alone satisfies Gate-2 (fr override empty)', () => {
-  expect(() =>
-    validateProductionConfig(
-      prodCfg({
-        fr: { ...FR_OK, licenseIntrospectUrl: '' },
-        license: { introspectUrl: 'https://licenses.example.com/license/introspect' },
-      }),
-    ),
-  ).not.toThrow();
 });
 
 // ---- Phase 4 / F.1: "gate 2 enabled ⇒ introspect URL required" is ENVIRONMENT-INDEPENDENT ------

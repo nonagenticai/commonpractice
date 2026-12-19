@@ -26,7 +26,6 @@ vi.mock('$lib/paraglide/messages', () => ({
 	error_tenant_scope_mismatch: () => 'TENANT_SCOPE_MISMATCH',
 	error_user_offboarded: () => 'USER_OFFBOARDED',
 	error_flow_not_owner: () => 'FLOW_NOT_OWNER',
-	error_fr_feedback_forbidden: () => 'FR_FEEDBACK_FORBIDDEN',
 	error_challenge_closed: () => 'CHALLENGE_CLOSED',
 	// The rest of the `/build` submit-path refusals — see VALIDATION_MESSAGES.
 	error_challenge_not_found: () => 'CHALLENGE_NOT_FOUND',
@@ -260,7 +259,6 @@ const FORBIDDEN_CASES: [ForbiddenCode, string][] = [
 	// is a `bun run check` failure, and the `no flattening` assertion under this table is what proves
 	// it did not silently take the generic `FORBIDDEN` copy.
 	['tenant_suspended', 'TENANT_SUSPENDED'],
-	['fr_feedback_forbidden', 'FR_FEEDBACK_FORBIDDEN'],
 	['data_manager_required', 'DATA_MANAGER_REQUIRED'],
 	['ontology_manager_required', 'ONTOLOGY_MANAGER_REQUIRED'],
 	['flow_not_owner', 'FLOW_NOT_OWNER'],

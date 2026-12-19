@@ -1,9 +1,9 @@
 <script lang="ts">
 	// Delivery connectors — the tenant-admin screen to configure where a winning solution is
-	// forwarded (Phase 5 / 5A). Jira / Azure DevOps backlog, or the internal fr bridge. Credentials
-	// are secret-box encrypted server-side and never returned (hasCredentials only); a save that
-	// leaves the credential fields blank keeps the stored blob. The actual "Forward to delivery"
-	// dispatch lands in 5B. Backend: /api/delivery-targets (routes/delivery.ts).
+	// forwarded (Phase 5 / 5A): Jira or Azure DevOps backlog. (The internal fr bridge was retired
+	// 2026-12-19.) Credentials are secret-box encrypted server-side and never returned
+	// (hasCredentials only); a save that leaves the credential fields blank keeps the stored blob.
+	// Backend: /api/delivery-targets (routes/delivery.ts).
 	import { onMount } from 'svelte';
 	import {
 		deliveryApi,
@@ -16,6 +16,7 @@
 	import { confirmDialog } from '$lib/stores/confirm.svelte';
 	import { locale } from '$lib/stores/locale.svelte';
 	import { connectionTestLabel, type ConnectionTestResult } from '$lib/i18n/connection-test-label';
+	import { deliveryKindLabel } from '$lib/i18n/delivery-error-label';
 	// ⛔ IMPORTED, NOT RE-DECLARED. A field LABEL interpolated into a localized sentence is
 	// user-visible text of its own: in `ar`/`he` an unisolated latin label ("Jira API token")
 	// drags the sentence's punctuation to the wrong end of the line. Every `i18n/*-label.ts`
@@ -27,12 +28,10 @@
 
 	const KINDS: { v: DeliveryKind; labelKey: string }[] = [
 		{ v: 'jira', labelKey: 'delivery_kind_jira' },
-		{ v: 'azure_devops', labelKey: 'delivery_kind_azure_devops' },
-		{ v: 'fr', labelKey: 'delivery_kind_fr' }
+		{ v: 'azure_devops', labelKey: 'delivery_kind_azure_devops' }
 	];
 	const mm = m as unknown as Record<string, (i?: Record<string, unknown>) => string>;
-	const kindLabel = (k: DeliveryKind) =>
-		mm[KINDS.find((x) => x.v === k)?.labelKey ?? 'delivery_kind_jira']();
+	const kindLabel = (k: DeliveryKind) => deliveryKindLabel(k);
 
 	let loading = $state(true);
 	let denied = $state(false);
@@ -52,7 +51,6 @@
 	let jiraEmail = $state('');
 	let jiraToken = $state('');
 	let adoPat = $state('');
-	let frToken = $state('');
 
 	let saving = $state(false);
 	let banner = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -83,7 +81,7 @@
 		projectKey = '';
 		defaultItemType = '';
 		enabled = true;
-		jiraEmail = jiraToken = adoPat = frToken = '';
+		jiraEmail = jiraToken = adoPat = '';
 		banner = null;
 	}
 
@@ -96,7 +94,7 @@
 		projectKey = t.projectKey ?? '';
 		defaultItemType = t.defaultItemType ?? '';
 		enabled = t.enabled;
-		jiraEmail = jiraToken = adoPat = frToken = '';
+		jiraEmail = jiraToken = adoPat = '';
 		banner = null;
 	}
 
@@ -117,7 +115,7 @@
 	 * typo in the address. The banner said `delivery_saved`, the row still read
 	 * `delivery_credentials_set` (a blob genuinely exists; it is merely useless), and the damage
 	 * surfaced later, on another screen, as a Forward that could not authenticate.
-	 * `azure_devops` and `fr` carry a single field each and were never exposed — Jira is the only
+	 * `azure_devops` carries a single field and was never exposed — Jira is the only
 	 * multi-field kind, and the only broken one.
 	 *
 	 * ⛔ WHY REFUSE RATHER THAN GUESS. Half-filled is ambiguous by nature and only one of the three
@@ -146,12 +144,7 @@
 			if (!apiToken) return { state: 'incomplete', field: m.delivery_jira_token_label() };
 			return { state: 'value', value: { email, apiToken } };
 		}
-		if (kind === 'azure_devops') {
-			return adoPat.trim() ? { state: 'value', value: { pat: adoPat.trim() } } : { state: 'unchanged' };
-		}
-		return frToken.trim()
-			? { state: 'value', value: { licenseToken: frToken.trim() } }
-			: { state: 'unchanged' };
+		return adoPat.trim() ? { state: 'value', value: { pat: adoPat.trim() } } : { state: 'unchanged' };
 	}
 
 	/** Which Jira field the OTHER one now obliges. Drives the native `required` attribute so the
@@ -309,15 +302,10 @@
 							<input id="jira-token" type="password" bind:value={jiraToken} autocomplete="off" maxlength="500"
 								required={jiraTokenRequired} aria-invalid={jiraTokenRequired} />
 						</div>
-					{:else if kind === 'azure_devops'}
+					{:else}
 						<div class="field">
 							<label for="ado-pat">{m.delivery_ado_pat_label()}</label>
 							<input id="ado-pat" type="password" bind:value={adoPat} autocomplete="off" maxlength="500" />
-						</div>
-					{:else}
-						<div class="field">
-							<label for="fr-token">{m.delivery_fr_token_label()}</label>
-							<input id="fr-token" type="password" bind:value={frToken} autocomplete="off" maxlength="800" />
 						</div>
 					{/if}
 					<div class="hint">{m.delivery_credentials_hint()}</div>

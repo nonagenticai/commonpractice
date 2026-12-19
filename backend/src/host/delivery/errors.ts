@@ -9,7 +9,7 @@
  * the API through a Service that load-balances across old and new pods for the length of a rolling
  * deploy, so `detail === undefined` on a known code is a real wire shape, not a hypothetical.
  *
- * · `kind`   — which connector. Present on all 14 throw sites; the frontend needs it to name the
+ * · `kind`   — which connector. Present on every throw site; the frontend needs it to name the
  *              tool, and an absent one sends the reader back to the English sentence.
  * · `field`  — for `delivery_target_incomplete`: WHICH config field is empty. The two values are
  *              the CONNECTOR-FORM fields (`delivery_baseurl_label`, `delivery_project_key_label`),
@@ -44,9 +44,9 @@ export class DeliveryConfigError extends Error {
      * `routes/delivery.ts`'s `unprocessable(err.code, err.message, err.detail)`.
      *
      * ⛔ IT EXISTS BECAUSE THE CODE IS COARSER THAN THE SENTENCE. `delivery_target_incomplete` is
-     * thrown from FIVE sites with five different English sentences ("…missing its base URL",
+     * thrown from several sites with different English sentences ("…missing its base URL",
      * "…missing its project key", "…missing its organization URL", "…missing its project") and
-     * `delivery_target_credentials_invalid` from SIX. A browser that keys only on `code` can
+     * `delivery_target_credentials_invalid` from several causes. A browser that keys only on `code` can
      * therefore say no more than "not fully configured", which is strictly less than the English it
      * replaces — and the alternative, minting eleven new codes, would break every consumer that
      * already switches on these three (the ledger column, the connection-test result, the backend's

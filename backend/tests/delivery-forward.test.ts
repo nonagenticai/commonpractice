@@ -20,10 +20,7 @@ import { __setAuthOverridesForTests } from '../src/middleware/auth';
 import { __setEgressHooksForTests } from '../src/host/egress-guard';
 import { __setSnapshotOverrideForTests } from '../src/host/policy-store';
 import { encryptSecret } from '../src/host/secret-box';
-import { __setLicenseClientForTests } from '../src/services/license-client';
-import { __setFrBridgeSaForTests } from '../src/services/fr-bridge-sa';
 import type { GovernanceSnapshot } from '../src/host/policy-store';
-import type { LicenseClient, LicenseIntrospectResponse } from '../src/services/license-client';
 import type { User } from '../src/types';
 
 const A = '00000000-0000-0000-0000-00005b000001';
@@ -197,16 +194,20 @@ test('re-forwarding a live delivery → 409 with the existing delivery', async (
   expect(out.delivery.externalRef).toBe('DEL-101');
 });
 
-// Phase 5D go-live: 'fr' is now in SUPPORTED_FORWARD_KINDS, so a forward to an fr target passes the
-// kind gate and reaches the config + Gate-2 + egress precheck (the fr adapter + Gate-2 themselves are
-// exercised with stubs in delivery-fr.test.ts). An fr target with no base URL reaches config precheck →
-// 422 delivery_target_incomplete (NOT the old delivery_target_kind_unsupported), proving fr is forwardable.
-test('an fr target missing its base URL → 422 delivery_target_incomplete (fr forwardable, config-gated)', async () => {
+// The fr bridge was retired 2026-12-19. A legacy fr connector row (still enabled in an
+// un-migrated DB, or re-enabled out-of-band) must get a typed refusal and no ledger row —
+// migration 0124 disables such rows and GET omits them, this is defence-in-depth.
+test('a legacy fr target → 422 delivery_target_not_configured (typed refusal, no row)', async () => {
   as(adminA);
-  const targetId = await makeTarget(A, { kind: 'fr', base_url: null, project_key: null, credentials: { licenseToken: 'fr-lic' } });
+  const targetId = await makeTarget(A, {
+    kind: 'fr',
+    base_url: 'http://fr-backend.fr.svc:8888',
+    project_key: null,
+    credentials: { licenseToken: 'fr-lic' },
+  });
   const res = await call('POST', `/api/solutions/${SOL_A}/forward`, { target_id: targetId });
   expect(res.status).toBe(422);
-  expect((await jbody(res)).error).toBe('delivery_target_incomplete');
+  expect((await jbody(res)).error).toBe('delivery_target_not_configured');
   expect((await db.select().from(solutionDeliveries).where(eq(solutionDeliveries.tenant_id, A))).length).toBe(0);
 });
 
@@ -402,7 +403,7 @@ test('retry → 409 when a live delivery already exists for that (solution,targe
 // ── #174 recovery case: a 'failed' row can carry a real external_ref when the dispatch itself
 // SUCCEEDED and only the ledger UPDATE afterward threw (see dispatchDelivery's catch). Before this
 // fix, retryDelivery ignored that ref and re-dispatched unconditionally — deterministically creating
-// a SECOND Jira/ADO/fr ticket every time a tenant_admin clicked Retry on exactly this row shape.
+// a SECOND Jira/ADO ticket every time a tenant_admin clicked Retry on exactly this row shape.
 const MIN_PAYLOAD = {
   title: 'x',
   summary: '',
@@ -480,71 +481,6 @@ test('retry of a "failed" row that already carries external_ref does NOT re-disp
   expect(rows.length).toBe(1);
 });
 
-// ── adversarial hunt: an UNTYPED dispatch exception must not strand the row at 'pending' ──────
-// host/delivery/fr.ts calls frBridgeSa().getToken() BEFORE its own try/catch, so a token-mint
-// failure throws whatever the SA client throws — here a plain Error, which is none of the three
-// classes dispatchDelivery's catch used to special-case (DeliveryDispatchError / DeliveryConfigError
-// / EgressBlockedError). Before the fix that re-threw out of dispatchDelivery, the route 500'd, and
-// — because the 'pending' insert had already committed in the earlier `for` loop — the row was left
-// 'pending' forever: LIVE (blocks any re-forward to that target) yet NOT retriable (retryDelivery only
-// accepts 'failed'/'rejected'), with no sweeper anywhere to reclaim it.
-function stubFrLicense(): void {
-  const client: LicenseClient = {
-    introspect: async () => ({ active: true, app: { key: 'fr' }, tenant_id: A }) as LicenseIntrospectResponse,
-  };
-  __setLicenseClientForTests(client);
-}
-
-test('an untyped adapter exception (plain Error, not the typed taxonomy) → "failed", not stuck "pending", and retriable', async () => {
-  as(adminA);
-  const targetId = await makeTarget(A, {
-    kind: 'fr',
-    base_url: `https://${HOST}`,
-    project_key: null,
-    credentials: { licenseToken: 'fr-lic-untyped' },
-  });
-  stubFrLicense();
-  // The egress precheck (host lookup) runs BEFORE dispatch and must pass so the flow actually
-  // reaches deliverFr/getToken(); the fetch stub is irrelevant here since getToken() throws
-  // before any outbound fetch to fr.
-  stubJira(200, {});
-  __setFrBridgeSaForTests({
-    getToken: async () => {
-      throw new Error('keycloak unreachable');
-    },
-  });
-
-  try {
-    const res = await call('POST', `/api/solutions/${SOL_A}/forward`, { target_id: targetId });
-    // Without the fix this either 500s (uncaught rethrow) or the assertions below fail because the
-    // row never leaves 'pending'.
-    expect(res.status).toBe(200);
-    const out = (await jbody(res)) as { delivery: { id: string; status: string; error: string } };
-    expect(out.delivery.status).toBe('failed');
-    expect(out.delivery.error).toContain('keycloak unreachable');
-
-    const [persisted] = await db
-      .select()
-      .from(solutionDeliveries)
-      .where(eq(solutionDeliveries.id, out.delivery.id));
-    expect(persisted!.status).toBe('failed'); // NEVER 'pending'
-
-    // Prove it's not permanently stuck: retryDelivery only accepts 'failed'/'rejected', so this
-    // only succeeds because the row landed in 'failed' rather than the un-retriable 'pending'.
-    __setFrBridgeSaForTests({ getToken: async () => 'sa-jwt-ok' });
-    stubJira(201, { project_request_id: 'pr-999' }); // shared egress stub on the same allowlisted host
-    const retryRes = await call(
-      'POST',
-      `/api/solutions/${SOL_A}/forward/${out.delivery.id}/retry`,
-    );
-    expect(retryRes.status).toBe(201);
-    expect((await jbody(retryRes)).delivery.status).toBe('draft_created');
-  } finally {
-    __setLicenseClientForTests(undefined);
-    __setFrBridgeSaForTests(undefined);
-  }
-});
-
 // ── Phase 5C: Azure DevOps targets flow through the same route (the kind-dispatcher) ──────────
 test('happy path (ADO): forward → a work item is created, row "created" with id ref + deep link', async () => {
   as(adminA);
@@ -600,12 +536,10 @@ test('ADO host not allowlisted → 422 (no row)', async () => {
   expect((await db.select().from(solutionDeliveries).where(eq(solutionDeliveries.tenant_id, A))).length).toBe(0);
 });
 
-// Phase 5D go-live: the retry path is symmetric to /forward — fr now passes the kind gate and reaches
-// the config precheck. A 'failed' fr row whose target has no base URL retries into config precheck →
-// 422 delivery_target_incomplete (not the old kind_unsupported), proving the gate is lifted on retry too.
-test('retry of an fr delivery reaches config precheck (kind gate lifted) → 422 delivery_target_incomplete', async () => {
+// The retry path refuses a legacy fr target with the same typed 422 as forward (never dispatches).
+test('retry of a failed fr delivery → 422 delivery_target_not_configured (retired kind refused)', async () => {
   as(adminA);
-  const targetId = await makeTarget(A, { kind: 'fr', base_url: null, credentials: { licenseToken: 'fr-lic' } });
+  const targetId = await makeTarget(A, { kind: 'fr', base_url: 'http://fr-backend.fr.svc:8888', credentials: { licenseToken: 'fr-lic' } });
   const [row] = await db
     .insert(solutionDeliveries)
     .values({
@@ -643,5 +577,5 @@ test('retry of an fr delivery reaches config precheck (kind gate lifted) → 422
     .returning({ id: solutionDeliveries.id });
   const res = await call('POST', `/api/solutions/${SOL_A}/forward/${row!.id}/retry`);
   expect(res.status).toBe(422);
-  expect((await jbody(res)).error).toBe('delivery_target_incomplete');
+  expect((await jbody(res)).error).toBe('delivery_target_not_configured');
 });

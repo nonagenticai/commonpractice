@@ -92,7 +92,7 @@ describe('deliveryApi', () => {
 
 	it('throws ApiError carrying status + code on non-2xx', async () => {
 		authFetch.mockResolvedValue(jsonRes(409, { error: 'delivery_target_name_taken', message: 'taken' }));
-		const err = await deliveryApi.create({ kind: 'fr', name: 'dup' }).then(
+		const err = await deliveryApi.create({ kind: 'jira', name: 'dup' }).then(
 			() => null,
 			(e) => e
 		);

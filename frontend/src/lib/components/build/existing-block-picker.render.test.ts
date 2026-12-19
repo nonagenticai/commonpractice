@@ -53,7 +53,6 @@ vi.mock('$lib/paraglide/messages', () => ({
 	error_tenant_scope_mismatch: () => 'x',
 	error_user_offboarded: () => 'x',
 	error_flow_not_owner: () => 'x',
-	error_fr_feedback_forbidden: () => 'x',
 	blockedit_existing_hint: () => 'hint',
 	blockedit_existing_search_ph: () => 'search',
 	blockedit_existing_none: () => 'none',

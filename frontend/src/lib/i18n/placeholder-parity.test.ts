@@ -454,7 +454,7 @@ describe('every catalog interpolates the same parameter set for a key', () => {
 		// platform-onboarding coaching page + Home entry: title, intro, CTA, composer,
 		// errors, roles, closed notice) → 2677; +1 `error_coaching_unavailable` (the
 		// 503 \`coaching_not_configured\` copy) → 2678, RECOUNTED from en.json.
-		expect(Object.keys(cats.en!)).toHaveLength(2678);
+		expect(Object.keys(cats.en!)).toHaveLength(2671);
 		expect([...placeholders(cats.en!.data_finding_type_mismatch!)].sort()).toEqual([
 			'attribute',
 			'column',

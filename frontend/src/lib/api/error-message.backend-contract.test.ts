@@ -1393,7 +1393,7 @@ function refusalSlotsIn(sources: Iterable<[string, string]>): RefusalSlots {
  *      from the same file. (The submit-path walk above resolves this one via its form-4 rule.)
  *   4-6. `routes/delivery.ts:423`, `:433`, `:441` — three `unprocessable(err.code, err.message)` in
  *      `precheckTarget`, re-throwing `DeliveryConfigError` / `EgressBlockedError`. Their literals
- *      live in `host/delivery/{jira,azure-devops,fr}.ts` and `host/egress-guard.ts` and are all in
+ *      live in `host/delivery/{jira,azure-devops}.ts` and `host/egress-guard.ts` and are all in
  *      `NOT_LOCALIZED_CODES` (`delivery_target_incomplete`, `delivery_target_credentials_missing`,
  *      `delivery_target_credentials_invalid`, `egress_bad_target`) — which the reverse-direction
  *      grep below is what actually keeps honest.
@@ -1414,9 +1414,9 @@ const KNOWN_UNRESOLVED_REFUSAL_SLOTS = [
 	// because the literal lives on the error class rather than at the throw site.
 	'unprocessable(e.code) in backend/src/routes/connectors.ts'
 ];
-/** Sites, not entries — see the note above on why the two differ. Re-measured 2026-08-25
- *  after #316 added the connectors catch (6 → 7). */
-const KNOWN_UNRESOLVED_REFUSAL_SITES = 7;
+/** Sites, not entries — see the note above on why the two differ. Re-measured 2026-12-19:
+ *  the fr retirement removed the third `routes/delivery.ts` unprocessable(err.code) site (7 → 6). */
+const KNOWN_UNRESOLVED_REFUSAL_SITES = 6;
 
 /**
  * ⛔ 90, WHILE THE TREE MEASURES 102. A floor, not a count: pinning 102 would red this guard every
@@ -1695,7 +1695,7 @@ describe('every 400/422/409 code in backend/src is catalogued or honestly regist
 		//
 		// ⚠️ FOUR ARE MINTED INDIRECTLY and would not be found by a `badRequest|unprocessable|conflict`
 		// scrape at all: the three `delivery_target_*` config codes come from `DeliveryConfigError` in
-		// host/delivery/{jira,azure-devops,fr}.ts and `egress_bad_target` from host/egress-guard.ts,
+		// host/delivery/{jira,azure-devops}.ts and `egress_bad_target` from host/egress-guard.ts,
 		// all re-thrown as `unprocessable(err.code, …)`. A plain literal grep is what sees them.
 		const backendText = backendSources()
 			.map(([, text]) => text)
@@ -1830,7 +1830,7 @@ describe('every 400/422/409 code in backend/src is catalogued or honestly regist
 						`Fix: delete the entry. Do NOT re-word its reason to keep it.\n` +
 						`⚠️ Four members are minted INDIRECTLY and are the ones to check first if this ` +
 						`surprises you — delivery_target_incomplete / _credentials_missing / ` +
-						`_credentials_invalid (host/delivery/{jira,azure-devops,fr}.ts, re-thrown as ` +
+						`_credentials_invalid (host/delivery/{jira,azure-devops}.ts, re-thrown as ` +
 						`unprocessable(err.code) at routes/delivery.ts:423/:433) and egress_bad_target ` +
 						`(host/egress-guard.ts, :441).`
 				: undefined
@@ -1929,7 +1929,7 @@ describe('every 400/422/409 code in backend/src is catalogued or honestly regist
 			'NOT_LOCALIZED_CODES changed size. That is fine — but the comments above and in ' +
 				'error-message.ts state the figure, so UPDATE BOTH to what you just measured. Do not ' +
 				'edit this number without re-reading them; the last drift happened exactly here.'
-		).toBe(34);
+		).toBe(33);
 		expect(
 			NOT_LOCALIZED_CODES.size,
 			'NOT_LOCALIZED_CODES is (nearly) empty — the grep above proved nothing, and an empty ' +

@@ -4,7 +4,8 @@
 // drizzle imports (like flow-types.ts / dataset-types.ts) so the pure mapper
 // (services/delivery-payload.ts), the schema, and any future adapter can all share them.
 
-/** The three pluggable delivery targets. Mirrors the `delivery_target_kind` pg enum. */
+/** Mirrors the `delivery_target_kind` pg enum. `fr` is retired (frozen historical value only;
+ *  new connectors cannot be created for it and dispatch is refused). */
 export type DeliveryTargetKind = 'jira' | 'azure_devops' | 'fr';
 
 /** The delivery lifecycle. Mirrors the `delivery_status` pg enum. 5A only ever writes 'pending'. */
