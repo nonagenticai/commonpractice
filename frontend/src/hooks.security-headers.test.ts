@@ -130,17 +130,14 @@ describe('handle still does the job it already had', () => {
 	});
 });
 
-describe('Content-Security-Policy is deliberately absent', () => {
-	it('⛔ no CSP is set — and this test failing means someone added one, which needs a review', async () => {
-		// ⚠️ READ THE COMMENT IN `hooks.server.ts` BEFORE "FIXING" THIS. CSP is the highest-value
-		// header on the list and the one that cannot be added blind: a wrong `script-src`/`connect-src`
-		// does not degrade this SPA, it white-pages it. It needs a policy derived from the app's real
-		// origins (self, `auth.nonagentic.ai`, any CDN/font host, whatever a PRODUCTION Vite build
-		// actually emits) and a report-only soak before enforcement.
-		//
-		// This assertion exists so that absence is a RECORDED DECISION rather than an oversight
-		// somebody silently corrects. It is not an argument against ever shipping CSP — when the
-		// derivation and the report-only pass are done, DELETE this block in the same change.
+describe('Content-Security-Policy is owned by the kit config, not this hook', () => {
+	it('⛔ this hook stamps no CSP header — SvelteKit emits the per-request nonce policy', async () => {
+		// The enforcing CSP IS shipped, from `sveltekit({ csp })` in `vite.config.ts` (see
+		// `src/csp.config.test.ts` for the origin guard). It cannot live in this table: only the
+		// compiler can give each dynamically rendered response its per-request nonce, and a second
+		// header stamped here would either conflict with kit's or force a weaker policy without
+		// nonces. This assertion keeps the hook from quietly adding one (which needs a review) and
+		// keeps the Report-Only variant out of the enforcing header's way.
 		const { response } = await driveHandle();
 		expect(response.headers.get('content-security-policy')).toBeNull();
 		expect(response.headers.get('content-security-policy-report-only')).toBeNull();
