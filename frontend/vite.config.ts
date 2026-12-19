@@ -40,9 +40,12 @@ export default defineConfig({
 			//  • `fonts.gstatic.com` — where that stylesheet loads the font files from.
 			//  • `auth.nonagentic.ai` — VITE_KEYCLOAK_URL; keycloak-js exchanges the auth
 			//    code and refreshes tokens there. `/api/*` is same-origin ('self').
-			//  • `coaching.nonagentic.ai` — the commonpractice-coaching gateway; `/coaching`
-			//    opens the session and streams turns to it cross-origin. The CP backend's
-			//    `/api/coaching/session` call stays same-origin ('self').
+			//  • `coaching.nonagentic.ai` — the current commonpractice-coaching gateway;
+			//    `/coaching` opens the session and streams turns to it cross-origin. Kept
+			//    during the transition to book-fulfillment.
+			//  • `books.nonagentic.ai` — book-fulfillment's replacement session endpoints
+			//    (`/api/sessions`, same path contract) that `/coaching` is moving to.
+			//    The CP backend's `/api/coaching/session` call stays same-origin ('self').
 			// No iframes are used (keycloak-js runs with `checkLoginIframe: false`), so no
 			// frame-src is needed; frame-ancestors 'self' mirrors the X-Frame-Options floor
 			// in hooks.server.ts. No websocket use exists in app code.
@@ -63,7 +66,12 @@ export default defineConfig({
 					'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
 					'img-src': ['self', 'data:'],
 					'font-src': ['self', 'data:', 'https://fonts.gstatic.com'],
-					'connect-src': ['self', 'https://auth.nonagentic.ai', 'https://coaching.nonagentic.ai'],
+					'connect-src': [
+						'self',
+						'https://auth.nonagentic.ai',
+						'https://coaching.nonagentic.ai',
+						'https://books.nonagentic.ai'
+					],
 					'worker-src': ['self', 'blob:'],
 					'object-src': ['none'],
 					'base-uri': ['self'],

@@ -162,7 +162,8 @@ export function resolveShellLocale(cookie: string | null | undefined, header: st
  * `Content-Security-Policy-Report-Only`, which is what lets enforcing ship before the gateway
  * changes. Directives are derived from this app's real origins rather than copied from a template:
  * `auth.nonagentic.ai` (`connect-src`, the keycloak-js code exchange and token refresh),
- * `coaching.nonagentic.ai` (`connect-src`, the `/coaching` page's cross-origin gateway),
+ * `coaching.nonagentic.ai` (current) and `books.nonagentic.ai` (replacement) (`connect-src`,
+ * the `/coaching` page's cross-origin gateways),
  * `fonts.googleapis.com` (`style-src`, the only external stylesheet, linked in `app.html`) and
  * `fonts.gstatic.com` (`font-src`, the font files that stylesheet loads); everything else,
  * including `/api/*`, is `'self'`. The four headers above stay in this table because they are

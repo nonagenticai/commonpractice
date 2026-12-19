@@ -3,7 +3,8 @@
 // ⛔ THE DEFECT THIS PINS. The CSP is emitted by SvelteKit from `vite.config.ts` (`sveltekit({ csp })`)
 // on every shell response, not by `hooks.server.ts`. A missing origin does not fail the build or any
 // DOM test: the browser alone refuses the cross-origin request, so the page renders and simply cannot
-// connect. That happened to `/coaching`: it POSTs to `https://coaching.nonagentic.ai/api/sessions`
+// connect. That happened to `/coaching`: it POSTs to the coaching gateway's `/api/sessions`
+// (`https://coaching.nonagentic.ai` during the transition, moving to `https://books.nonagentic.ai`)
 // and streams SSE from there, while `connect-src` listed only `'self'` and Keycloak.
 //
 // The config is read as TEXT rather than imported, for the same reason as
@@ -30,22 +31,30 @@ function directiveFromViteConfig(name: string): string[] {
 }
 
 describe('the enforced CSP connect-src allows every cross-origin the app calls', () => {
-	it('⛔ contains exactly self, Keycloak and the coaching gateway', () => {
+	it('⛔ contains exactly self, Keycloak, and both coaching session origins', () => {
 		// Exact set equality (not presence): an origin removed is the regression, and an unexpected
 		// extra origin is a deliberate widening that must be reviewed here too. Order is immaterial
 		// in a CSP source list, so compare as sets. `'self'` covers `/api/*` (including
 		// `/api/coaching/session`) and `https://commonpractice-app.nonagentic.ai` is the app itself.
+		// Both `coaching.nonagentic.ai` (current/transition) and `books.nonagentic.ai` (full-move
+		// target) must stay allowed.
 		const actual = directiveFromViteConfig('connect-src');
-		const expected = ['self', 'https://auth.nonagentic.ai', 'https://coaching.nonagentic.ai'];
+		const expected = [
+			'self',
+			'https://auth.nonagentic.ai',
+			'https://coaching.nonagentic.ai',
+			'https://books.nonagentic.ai'
+		];
 		expect(new Set(actual), 'connect-src drifted from the app real-origin list').toEqual(new Set(expected));
 		expect(actual).toHaveLength(expected.length);
 	});
 
-	it('⛔ coaching gateway is an https origin, not a wildcard or a bare token', () => {
+	it('⛔ both coaching session origins are exact https origins, not wildcards or bare tokens', () => {
 		// A wildcard like `https://*.nonagentic.ai` would silently permit every future subdomain and
-		// is not what was approved; pin the exact origin.
+		// is not what was approved; pin the exact origins.
 		const connectSrc = directiveFromViteConfig('connect-src');
 		expect(connectSrc).toContain('https://coaching.nonagentic.ai');
+		expect(connectSrc).toContain('https://books.nonagentic.ai');
 		expect(connectSrc.some((v) => v.includes('*'))).toBe(false);
 	});
 });
