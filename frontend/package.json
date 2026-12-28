@@ -43,7 +43,8 @@
   },
   "overrides": {
     "@codemirror/state": "^6.7.3",
-    "@codemirror/view": "^6.43.11"
+    "@codemirror/view": "^6.43.11",
+    "parse5": "^8.1.1"
   },
   "license": "Apache-2.0"
 }
