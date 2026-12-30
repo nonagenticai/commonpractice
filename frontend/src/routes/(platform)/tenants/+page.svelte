@@ -53,8 +53,8 @@
 	let busy = $state(false);
 	// Licence terms at create (A2). `planCode` '' = not chosen yet (the plan list has not loaded or
 	// could not be read) → omitted from the body together with `byoMode`, and the backend applies
-	// NEW_TENANT_PLAN (local-llm). `effectivePlan` is what that create will actually be on, so the
-	// posture field shows local-llm's fixed posture instead of sending a contradicting byoMode.
+	// NEW_TENANT_PLAN (byo). `effectivePlan` is what that create will actually be on, so the
+	// posture field shows byo's fixed posture instead of sending a contradicting byoMode.
 	let planCode = $state('');
 	const effectivePlan = $derived(planCode || NEW_TENANT_PLAN);
 	let startsAt = $state('');
@@ -158,7 +158,7 @@
 		load();
 	}
 
-	/** The create form's starting plan: NEW_TENANT_PLAN (local-llm) when it is live in the catalogue,
+	/** The create form's starting plan: NEW_TENANT_PLAN (byo) when it is live in the catalogue,
 	 *  else the deployment default when that is live, else '' (not chosen). */
 	function initialPlan(list: LicencePlan[], deploymentDefault: string | null): string {
 		const live = (code: string | null) => !!code && list.some((p) => p.code === code && !p.revoked);

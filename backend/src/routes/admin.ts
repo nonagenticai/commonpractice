@@ -336,12 +336,10 @@ const createTenant = route(async (req) => {
     terms: body.terms,
     maxMembers: body.maxMembers ?? null,
     industry: body.industry ?? null,
-    // A workspace created here with NOTHING chosen about LLM access (no plan, no posture) gets the
-    // platform's local model (early access: usable on day one). A caller that names a `byoMode`
+    // A workspace created here with NOTHING chosen about LLM access (no plan, no posture) brings its
+    // own keys, like every approved signup (routes/onboarding.ts). A caller that names a `byoMode`
     // without a plan is choosing the posture by hand, which only a plan that does not fix it allows,
-    // so that keeps the deployment default as before. The signup-approval path
-    // (routes/onboarding.ts) defaults the same way via `newTenantPlanFor` (plan-posture.ts), which
-    // also maps an explicit `local_allowed` to local-llm.
+    // so that keeps the deployment default.
     planCode: body.planCode ?? (body.byoMode === undefined ? NEW_TENANT_PLAN : undefined),
     startsAt: body.startsAt ?? null,
     expiresAt: body.expiresAt ?? null,

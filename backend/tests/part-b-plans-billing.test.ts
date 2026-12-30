@@ -730,12 +730,10 @@ test('rate card: the standard rate card is served to the terms forms (super_admi
   }
 }, 30_000);
 
-// ---- early access: a new workspace defaults to the platform's local model ---------------------------
+// ---- a new workspace brings its own provider key -------------------------------------------------
 //
-// Before: POST /api/tenants with no plan fell back to LICENSE_PLAN_CODE, which prod sets to `byo` →
-// `byo_required`, so a new organisation had NO LLM until it brought its own key. Now the create route
-// defaults to NEW_TENANT_PLAN (local-llm). The deployment default stays the fallback for EXISTING
-// NULL rows, so the change cannot silently re-plan a tenant that already exists.
+// POST /api/tenants with no plan is on NEW_TENANT_PLAN (byo), written to the row. The deployment
+// default stays the fallback for EXISTING NULL rows, so neither can re-plan an existing tenant.
 
 const T_OLD_BYO = '00000000-0000-4000-8000-0000b0b0ea01'; // plan_code 'byo', explicit
 const T_OLD_NULL = '00000000-0000-4000-8000-0000b0b0ea02'; // plan_code NULL → reads as LICENSE_PLAN_CODE
@@ -746,7 +744,7 @@ const enforcingRouter = async (_url: string, init?: RequestInit) => {
   return new Response('{}', { status: (h.authorization ?? '').startsWith('Bearer tok-') ? 200 : 401 });
 };
 
-test('early access: a workspace created with NO plan chosen gets local-llm (even with LICENSE_PLAN_CODE=byo)', async () => {
+test('early access: a workspace created with NO plan chosen is byo (even with LICENSE_PLAN_CODE=local-llm)', async () => {
   const licences = makeLicences();
   const ir = makeLicences();
   __setLicensesAdminForTests(licences.client);
@@ -754,7 +752,7 @@ test('early access: a workspace created with NO plan chosen gets local-llm (even
   __setInferenceFetchForTests(enforcingRouter);
   const lic2 = config.license as { planCode: string };
   const defaultWas = lic2.planCode;
-  lic2.planCode = 'byo'; // prod's deployment default
+  lic2.planCode = 'local-llm';
   try {
     const res = await call('POST', '/api/tenants', { name: 'PB Early Access' });
     expect(res.status).toBe(201);
@@ -765,18 +763,23 @@ test('early access: a workspace created with NO plan chosen gets local-llm (even
       .from(tenants)
       .where(eq(tenants.id, body.tenant.id));
     // Written to the row, not left NULL (a NULL would follow LICENSE_PLAN_CODE later).
-    expect(row!.plan).toBe('local-llm');
-    expect(licences.calls.byo).toEqual([{ tenantId: body.tenant.id, mode: 'local_allowed' }]);
-    // …and it got its own inference-router credential, so its LLM calls work on day one.
-    expect(ir.calls.minted.map((c) => c.subject)).toEqual([`cp-tenant:${body.tenant.id}:a`]);
-    expect(tryDecryptSecret(row!.enc)).toMatch(/^tok-/);
+    expect(row!.plan).toBe('byo');
+    expect(licences.calls.byo).toEqual([{ tenantId: body.tenant.id, mode: 'byo_required' }]);
+    // …and no inference-router credential.
+    expect(ir.calls.minted).toEqual([]);
+    expect(row!.enc).toBeNull();
 
-    // An explicit choice still wins.
-    const byo = await call('POST', '/api/tenants', { name: 'PB Early Byo', planCode: 'byo' });
-    expect(byo.status).toBe(201);
-    const byoId = ((await byo.json()) as { tenant: { id: string } }).tenant.id;
-    const [byoRow] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, byoId));
-    expect(byoRow!.plan).toBe('byo');
+    // A super_admin can still give a workspace the platform's local model, by naming the plan.
+    const local = await call('POST', '/api/tenants', { name: 'PB Early Local', planCode: 'local-llm' });
+    expect(local.status).toBe(201);
+    const localId = ((await local.json()) as { tenant: { id: string } }).tenant.id;
+    const [localRow] = await db
+      .select({ plan: tenants.plan_code, enc: tenants.inference_token_encrypted })
+      .from(tenants)
+      .where(eq(tenants.id, localId));
+    expect(localRow!.plan).toBe('local-llm');
+    expect(ir.calls.minted.map((c) => c.subject)).toEqual([`cp-tenant:${localId}:a`]);
+    expect(tryDecryptSecret(localRow!.enc)).toMatch(/^tok-/);
   } finally {
     lic2.planCode = defaultWas;
     __setLicensesAdminForTests(undefined);

@@ -188,8 +188,8 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		}));
 		await render();
 		const help = () => host.querySelector('[data-testid="create-plan-help"]')?.textContent ?? null;
-		// A new workspace starts on the platform's local model (NEW_TENANT_PLAN), not the deployment default.
-		expect(help()).toBe('admin_plan_help_local_llm');
+		// A new workspace brings its own key (NEW_TENANT_PLAN), whatever the deployment default is.
+		expect(help()).toBe('admin_plan_help_byo');
 		type('#tplan', 'standard');
 		expect(help()).toBeNull(); // standard: no plan-specific help
 		type('#tplan', 'local-llm');
@@ -210,6 +210,7 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		createTenant.mockResolvedValue(created(null));
 		await render();
 		type('#tname', 'Globex');
+		type('#tplan', 'standard'); // the form starts on byo, which fixes the posture
 		type('#tbyo', 'local_allowed'); // the operator's own choice
 		type('#tplan', 'byo');
 		await settle();
@@ -253,15 +254,26 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		expect('byoMode' in body).toBe(false);
 	});
 
-	it('⛔ early access: local-llm is pre-selected for a NEW workspace, not the deployment default — no budget, no adopt id', async () => {
+	it('⛔ byo is pre-selected for a NEW workspace, not the deployment default — no budget, no adopt id', async () => {
+		plans.mockImplementation(async () => ({
+			app: 'commonpractice',
+			defaultPlanCode: 'standard',
+			plans: [
+				plan(),
+				plan({ id: 'p-local', code: 'local-llm', isDefault: false }),
+				plan({ id: 'p-byo', code: 'byo', isDefault: false }),
+				plan({ id: 'p-old', code: 'retired', isDefault: false, revoked: true })
+			],
+			capabilities: { canRetire: true }
+		}));
 		createTenant.mockResolvedValue(created(null));
 		await render();
 		expect(host.querySelector('#tbudget'), 'the welcome-budget input is still on the create form').toBeNull();
 		const select = host.querySelector<HTMLSelectElement>('#tplan')!;
-		// The catalogue's deployment default is `standard`; a new workspace still starts on local-llm.
-		expect(select.value, 'local-llm is not pre-selected').toBe('local-llm');
+		// The catalogue's deployment default is `standard`; a new workspace still starts on byo.
+		expect(select.value, 'byo is not pre-selected').toBe('byo');
 		// A retired plan can never be newly assigned (422 plan_retired) — it is not offered.
-		expect([...select.options].map((o) => o.value)).toEqual(['standard', 'local-llm']);
+		expect([...select.options].map((o) => o.value)).toEqual(['standard', 'local-llm', 'byo']);
 		type('#tname', 'Globex');
 		type('#tadmin', 'boss@globex.com');
 		type('#tadmin-first', 'Ann');
@@ -269,25 +281,25 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		await submit();
 		expect(createTenant).toHaveBeenCalledTimes(1);
 		const body = createTenant.mock.calls[0]![0] as Record<string, unknown>;
-		// local-llm FIXES the posture, so no byoMode is sent.
+		// byo FIXES the posture, so no byoMode is sent.
 		expect(body).toEqual({
 			name: 'Globex',
 			firstAdminEmail: 'boss@globex.com',
 			firstAdminFirstName: 'Ann',
 			firstAdminLastName: 'de Lee',
-			planCode: 'local-llm'
+			planCode: 'byo'
 		});
 	});
 
-	it('local-llm missing or retired in the catalogue → falls back to the live deployment default', async () => {
+	it('byo missing or retired in the catalogue → falls back to the live deployment default', async () => {
 		plans.mockImplementation(async () => ({
 			app: 'commonpractice',
-			defaultPlanCode: 'byo',
-			plans: [plan({ id: 'p-byo', code: 'byo' }), plan({ id: 'p-local', code: 'local-llm', isDefault: false, revoked: true })],
+			defaultPlanCode: 'standard',
+			plans: [plan(), plan({ id: 'p-byo', code: 'byo', isDefault: false, revoked: true })],
 			capabilities: { canRetire: true }
 		}));
 		await render();
-		expect(host.querySelector<HTMLSelectElement>('#tplan')!.value).toBe('byo');
+		expect(host.querySelector<HTMLSelectElement>('#tplan')!.value).toBe('standard');
 	});
 
 	// ⛔ The realm requires first + last name; an identity minted without them stopped a brand-new
@@ -338,7 +350,7 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		type('#tname', 'Globex');
 		await submit();
 		expect(createTenant.mock.calls[0]![0]).not.toHaveProperty('planCode');
-		// The backend then applies NEW_TENANT_PLAN (local-llm), which FIXES the posture: sending a
+		// The backend then applies NEW_TENANT_PLAN (byo), which FIXES the posture: sending a
 		// byoMode here would contradict it (422 byo_mode_fixed_by_plan).
 		expect(createTenant.mock.calls[0]![0]).not.toHaveProperty('byoMode');
 	});

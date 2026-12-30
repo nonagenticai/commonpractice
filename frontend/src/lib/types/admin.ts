@@ -389,7 +389,7 @@ export interface PendingInviteView {
 export type ApproveSignupBody =
 	// Both optional on a new workspace: no name → the server's default (`suggested_tenant_name`,
 	// auto-suffixed if taken); no posture → the one the plan fixes.
-	| { mode: 'new_tenant'; tenantName?: string; byoMode?: ByoMode }
+	| { mode: 'new_tenant'; tenantName?: string }
 	| { mode: 'existing'; tenantId: string; role: TenantRole };
 
 /** POST /api/signup-approvals/invite — the super_admin's pre-approved early-access invite. */

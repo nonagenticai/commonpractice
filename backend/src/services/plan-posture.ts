@@ -16,29 +16,20 @@ export const LOCAL_LLM_PLAN = 'local-llm';
 export const BYO_PLAN = 'byo';
 
 /**
- * The plan a workspace created from Platform → Tenants gets when the super_admin picks none: the
- * platform's local model, so a new (early-access) organisation can use the product on day one
- * instead of having no LLM until it adds its own key.
+ * The plan every NEW workspace gets: its admin registers its own provider URL and key, and no call
+ * reaches the platform's own models (George 2026-12-30: signups and early access are BYO only).
+ * A signup approval cannot choose another plan; Platform → Tenants can, by naming one.
  *
  * ⛔ DELIBERATELY NOT `LICENSE_PLAN_CODE`. That env is also the fallback for every EXISTING row
  * whose `plan_code` is NULL (`coalesce(plan_code, LICENSE_PLAN_CODE)` in routes/admin.ts,
- * platform-plans.ts, license-provisioning.ts), so flipping it would silently re-plan tenants that
- * already exist. This constant only applies at create, and the create writes it to `plan_code`.
+ * platform-plans.ts, license-provisioning.ts). This constant only applies at create, and the create
+ * writes it to `plan_code`.
  */
-export const NEW_TENANT_PLAN = LOCAL_LLM_PLAN;
+export const NEW_TENANT_PLAN = BYO_PLAN;
 
 /** The posture a plan FIXES, or null when the plan leaves it to the super_admin. */
 export function planByoMode(planCode: string | null | undefined): ByoMode | null {
   if (planCode === LOCAL_LLM_PLAN) return 'local_allowed';
   if (planCode === BYO_PLAN) return 'byo_required';
   return null;
-}
-
-/**
- * The plan for a NEW workspace whose creator chose no plan: NEW_TENANT_PLAN, unless the creator
- * stated a posture that plan would contradict — then undefined (= the deployment default, as before).
- * Used by the signup-approval path, whose form chooses a posture, never a plan.
- */
-export function newTenantPlanFor(byoMode: ByoMode | undefined): string | undefined {
-  return byoMode === undefined || byoMode === planByoMode(NEW_TENANT_PLAN) ? NEW_TENANT_PLAN : undefined;
 }

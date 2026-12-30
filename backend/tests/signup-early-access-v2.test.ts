@@ -663,7 +663,7 @@ describe('POST /api/signup-approvals/:id/telegram-decision — the decider guard
 });
 
 describe('POST /api/signup-approvals/:id/telegram-decision — decisions', () => {
-  test('approve → 200 approved with defaults (new workspace from the company, local-llm); audit actor telegram:<id>; idempotent', async () => {
+  test('approve → 200 approved with defaults (new workspace from the company, byo); audit actor telegram:<id>; idempotent', async () => {
     process.env = { ...process.env, ...TG_ENV };
     const a = await pending('d1@eav-co.test', { company: 'EAV Decided', locale: 'de' });
     const res = await decide(a.id, { action: 'approve', telegramUserId: 777 });
@@ -681,7 +681,7 @@ describe('POST /api/signup-approvals/:id/telegram-decision — decisions', () =>
     expect(row.decided_by).toBeNull(); // the SA has no users row — System, named in the audit
     const [t] = await db.select().from(tenants).where(eq(tenants.id, body.tenantId));
     expect(t!.slug).toBe('eav-decided');
-    expect(t!.plan_code).toBe('local-llm');
+    expect(t!.plan_code).toBe('byo');
 
     const [audit] = await db
       .select()

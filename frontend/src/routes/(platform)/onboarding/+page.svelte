@@ -22,7 +22,6 @@
 		EmailDomainMapping,
 		SignupStats,
 		TenantRole,
-		ByoMode,
 		CreatedInvite
 	} from '$lib/types/admin';
 	import * as m from '$lib/paraglide/messages';
@@ -60,7 +59,6 @@
 	// else `new_tenant` (a self-signup with no workspace to join).
 	let approveMode = $state<Record<string, 'new_tenant' | 'existing'>>({});
 	let approveTenantName = $state<Record<string, string>>({});
-	let approveByo = $state<Record<string, ByoMode>>({});
 	let approveTenant = $state<Record<string, string>>({});
 	let approveRole = $state<Record<string, TenantRole>>({});
 	const modeOf = (a: SignupApproval) => approveMode[a.id] ?? (a.matched_tenant_id ? 'existing' : 'new_tenant');
@@ -243,14 +241,10 @@
 				return;
 			}
 			if (a.id === focusId) closeFocus();
-			// Untouched select → no byoMode: the backend puts the workspace on the platform's local model
-			// (NEW_TENANT_PLAN, local-llm → local_allowed). Only an explicit choice is sent.
-			const byoMode = approveByo[a.id];
 			run(async () => {
 				const r = await adminApi.approveSignup(a.id, {
 					mode: 'new_tenant',
-					...(tenantName ? { tenantName } : {}),
-					...(byoMode ? { byoMode } : {})
+					...(tenantName ? { tenantName } : {})
 				});
 				return inviteOutcome(r.invite, m.admin_onboarding_approved());
 			}, m.admin_onboarding_approved());
@@ -506,12 +500,7 @@
 								<input class="row-input" bind:value={approveTenantName[a.id]} maxlength="120"
 									placeholder={a.suggested_tenant_name ?? m.admin_tenants_name_placeholder()} aria-label={m.admin_tenants_name_label()}
 									title={a.suggested_tenant_name ? m.admin_onboarding_tenant_name_suggested({ name: a.suggested_tenant_name }) : undefined} />
-								<select value={approveByo[a.id] ?? 'local_allowed'} aria-label={m.admin_tenants_byo_label()}
-									onchange={(e) => { approveByo[a.id] = e.currentTarget.value as ByoMode; }}>
-									<option value="byo_required">{m.admin_tenants_byo_required()}</option>
-									<option value="local_allowed">{m.admin_tenants_byo_local_allowed()}</option>
-									<option value="platform_only">{m.admin_tenants_byo_platform_only()}</option>
-								</select>
+								<span class="matched" data-testid="signup-byo">{m.admin_tenants_byo_required()}</span>
 							{:else}
 								<select value={approveTenant[a.id] ?? a.matched_tenant_id ?? ''} aria-label={m.admin_onboarding_tenant_label()}
 									onchange={(e) => { approveTenant[a.id] = e.currentTarget.value; }}>

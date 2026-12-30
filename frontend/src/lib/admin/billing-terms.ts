@@ -7,10 +7,9 @@ import * as m from '$lib/paraglide/messages';
 export const LOCAL_LLM_PLAN = 'local-llm';
 export const BYO_PLAN = 'byo';
 /** The plan a workspace created from Platform → Tenants gets when none is chosen (backend twin:
- *  `NEW_TENANT_PLAN`, services/plan-posture.ts): the platform's local model, so a new organisation
- *  can use the product on day one. Not the deployment default (`defaultPlanCode`), which only
+ *  `NEW_TENANT_PLAN`, services/plan-posture.ts): the workspace brings its own provider key. Not the deployment default (`defaultPlanCode`), which only
  *  describes existing workspaces with no stored plan. */
-export const NEW_TENANT_PLAN = LOCAL_LLM_PLAN;
+export const NEW_TENANT_PLAN = BYO_PLAN;
 
 /** The posture a plan FIXES (the backend refuses a contradiction), or null when it is free. */
 export function planFixedByo(planCode: string | null | undefined): ByoMode | null {

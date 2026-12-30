@@ -47,9 +47,9 @@ describe('adminApi onboarding wrappers', () => {
 
 	it('approveSignup() POSTs the new-tenant mode with name + BYO posture', async () => {
 		authFetch.mockResolvedValue(jsonRes(200, { approval: { id: 'a1' }, tenantId: 't9', role: 'tenant_admin', invite: null }));
-		await adminApi.approveSignup('a1', { mode: 'new_tenant', tenantName: 'Acme', byoMode: 'byo_required' });
+		await adminApi.approveSignup('a1', { mode: 'new_tenant', tenantName: 'Acme' });
 		const init = authFetch.mock.calls[0]![1] as RequestInit;
-		expect(JSON.parse(init.body as string)).toEqual({ mode: 'new_tenant', tenantName: 'Acme', byoMode: 'byo_required' });
+		expect(JSON.parse(init.body as string)).toEqual({ mode: 'new_tenant', tenantName: 'Acme' });
 	});
 
 	it('inviteEarlyAccess() POSTs {email, name, company} to /api/signup-approvals/invite and returns the approve payload', async () => {

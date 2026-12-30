@@ -813,7 +813,7 @@ describe('approve defaults (self-signup)', () => {
     invite: { email: string; role: string } | null;
   };
 
-  test('no tenantName / byoMode: named after the company, plan posture applies, first admin = the signup', async () => {
+  test('no tenantName: named after the company, plan posture applies, first admin = the signup', async () => {
     const fake = centralOn();
     try {
       const a = await pending('boss@sxq-co.test', { company: 'SXQ Initrode', name: 'Bo Boss' });
@@ -832,10 +832,19 @@ describe('approve defaults (self-signup)', () => {
     }
   });
 
-  test('⛔ early access: approved with NO plan → local-llm (LICENSE_PLAN_CODE=byo notwithstanding); byo_required → byo', async () => {
-    const fake = centralOn(); // sets the deployment default to `byo`, like prod
+  test('⛔ an approved signup is BYO only: plan byo, no platform inference credential, no way to ask for another', async () => {
+    const fake = centralOn();
+    const lic = config.license as { planCode: string };
+    const defaultWas = lic.planCode;
+    lic.planCode = 'local-llm'; // the deployment default must not decide a signup's plan
     try {
       const a = await pending('ea-default@sxq-co.test', { company: 'SXQ Early Default' });
+      // Asking for platform access on the approval is refused, and nothing is created for it.
+      for (const byoMode of ['local_allowed', 'platform_only']) {
+        expect((await approveNew(a.id, { byoMode })).status).toBe(422);
+      }
+      expect(fake.calls.registered).toEqual([]);
+
       const res = await approveNew(a.id);
       expect(res.status).toBe(200);
       const body = (await res.json()) as Approved;
@@ -843,18 +852,11 @@ describe('approve defaults (self-signup)', () => {
         .select({ plan: tenants.plan_code, enc: tenants.inference_token_encrypted })
         .from(tenants)
         .where(eq(tenants.id, body.tenantId));
-      expect(t!.plan).toBe('local-llm');
-      expect(t!.enc, 'its own inference-router credential was stored').toBeTruthy();
-      expect(fake.calls.byo).toEqual([{ tenantId: body.tenantId, mode: 'local_allowed' }]);
-
-      // An explicit posture the default plan would contradict keeps the deployment default.
-      const b = await pending('ea-byo@sxq-co.test', { company: 'SXQ Early Byo' });
-      const res2 = await approveNew(b.id, { byoMode: 'byo_required' });
-      expect(res2.status).toBe(200);
-      const body2 = (await res2.json()) as Approved;
-      const [t2] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, body2.tenantId));
-      expect(t2!.plan).toBe('byo');
+      expect(t!.plan).toBe('byo');
+      expect(t!.enc, 'no inference-router credential').toBeNull();
+      expect(fake.calls.byo).toEqual([{ tenantId: body.tenantId, mode: 'byo_required' }]);
     } finally {
+      lic.planCode = defaultWas;
       centralOff();
     }
   });
@@ -1375,7 +1377,7 @@ describe('POST /api/signup-approvals/invite — pre-approved early-access invite
     expect(await rowsFor('no@sxq-co.test')).toHaveLength(0);
   });
 
-  test('a new address → 200: row source=invite, approved, new workspace (local-llm) + tenant_admin invite; no new-signup Telegram', async () => {
+  test('a new address → 200: row source=invite, approved, new workspace (byo) + tenant_admin invite; no new-signup Telegram', async () => {
     telegramOn();
     centralOn();
     try {
@@ -1404,7 +1406,7 @@ describe('POST /api/signup-approvals/invite — pre-approved early-access invite
       expect(rows[0]!.assigned_tenant_id).toBe(body.tenantId);
 
       const [t] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, body.tenantId));
-      expect(t!.plan).toBe('local-llm');
+      expect(t!.plan).toBe('byo');
       // Seated NOW: the CP user (the identity CP minted) is the workspace's tenant_admin already.
       const seatedRows = await db.select().from(users).where(sql`lower(email) = 'direct@sxq-co.test'`);
       expect(seatedRows).toHaveLength(1);
