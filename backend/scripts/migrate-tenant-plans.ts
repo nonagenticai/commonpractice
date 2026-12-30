@@ -23,8 +23,6 @@ function describe(step: Awaited<ReturnType<typeof planTenantMigration>>[number])
       return `provision inference-router licence + token for ${step.name} (${step.tenantId}), smoke-tested`;
     case 'change_plan':
       return `change plan of ${step.name} (${step.tenantId}): ${step.from} → ${step.to}`;
-    case 'set_posture':
-      return `set BYO posture of ${step.name} (${step.tenantId}): ${step.from ?? 'unknown'} → ${step.to}`;
     case 'retire_plan':
       return `retire plan '${step.code}' (${step.planId})`;
     case 'retire_blocked':

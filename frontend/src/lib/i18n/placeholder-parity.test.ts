@@ -454,7 +454,11 @@ describe('every catalog interpolates the same parameter set for a key', () => {
 		// platform-onboarding coaching page + Home entry: title, intro, CTA, composer,
 		// errors, roles, closed notice) → 2677; +1 `error_coaching_unavailable` (the
 		// 503 \`coaching_not_configured\` copy) → 2678, RECOUNTED from en.json.
-		expect(Object.keys(cats.en!)).toHaveLength(2671);
+		// −8: the LLM posture follows the plan, so its select, its "platform only" value and its refusals
+		// are gone (`llmset_byo_locked`, `error_llm_byo_disabled`, `error_byo_mode_{required,
+		// fixed_by_plan}`, `admin_licence_byo_unknown`, `admin_tenants_byo_platform_only`,
+		// `admin_tenants_byo_help_{platform_only,unknown}`) → 2663, RECOUNTED from en.json.
+		expect(Object.keys(cats.en!)).toHaveLength(2663);
 		expect([...placeholders(cats.en!.data_finding_type_mismatch!)].sort()).toEqual([
 			'attribute',
 			'column',

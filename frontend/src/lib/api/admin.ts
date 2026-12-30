@@ -146,8 +146,7 @@ export const adminApi = {
 	 *  under the plain slug (names are unique per owning app, so another app's tenant of the same
 	 *  name is no clash) — the name is `tenant.licences_name`. There is no adopt path (A2).
 	 *  Errors: 409 `licences_name_unavailable` (CP already has a workspace with that name); 422
-	 *  `plan_unknown` | `plan_retired` | `licence_window_invalid` | `byo_mode_fixed_by_plan` |
-	 *  `byo_mode_required`; 502 `licences_unavailable` | `licences_tenant_owned_by_other_app`. */
+	 *  `plan_unknown` | `plan_retired` | `licence_window_invalid`; 502 `licences_unavailable` | `licences_tenant_owned_by_other_app`. */
 	async createTenant(
 		body: CreateTenantBody
 	): Promise<{

@@ -4,7 +4,7 @@
 // then retire `standard` and `tenant-pooled`.
 //
 // It REUSES the services the super_admin screens use — the Plans catalogue (`createPlan` /
-// `updatePlan`), the licence editor's `changeTenantLicence`, the BYO posture write, and
+// `updatePlan`), the licence editor's `changeTenantLicence`, and
 // `ensureTenantInference` — so a migrated tenant is indistinguishable from one edited by hand.
 //
 // TWO PHASES, AND THE FIRST WRITES NOTHING. `planTenantMigration` only READS (CP's tenants table and
@@ -18,11 +18,10 @@ import { config } from '../config';
 import { db, tenants } from '../db/client';
 import { recordAudit } from '../host/audit-service';
 import { log } from '../host/logger';
-import { adminMethod, licensesAdmin, type ByoMode, type LicencesPlan } from './licenses-admin';
-import { readTenantByoMode } from './tenant-service';
+import { adminMethod, licensesAdmin, type LicencesPlan } from './licenses-admin';
 import { changeTenantLicence, isSystemTenant } from './license-provisioning';
 import { ensureTenantInference } from './tenant-inference';
-import { BYO_PLAN, LOCAL_LLM_PLAN, planByoMode } from './plan-posture';
+import { BYO_PLAN, LOCAL_LLM_PLAN } from './plan-posture';
 
 /** The owner's test/demo tenants that run on the platform's local LLM (decision 2026-10-13). */
 export const LOCAL_LLM_TENANTS: Readonly<Record<string, string>> = {
@@ -42,7 +41,6 @@ export type MigrationStep =
   | { kind: 'create_plan'; code: string; copyLimitsFrom: string | null }
   | { kind: 'provision_inference'; tenantId: string; name: string }
   | { kind: 'change_plan'; tenantId: string; name: string; from: string | null; to: string }
-  | { kind: 'set_posture'; tenantId: string; name: string; from: ByoMode | null; to: ByoMode }
   | { kind: 'retire_plan'; code: string; planId: string }
   /** A plan that must NOT be retired yet: it is the configured default (`LICENSE_PLAN_CODE`). */
   | { kind: 'retire_blocked'; code: string; reason: string }
@@ -94,13 +92,6 @@ export async function planTenantMigration(): Promise<MigrationStep[]> {
       steps.push({ kind: 'provision_inference', tenantId: t.id, name: t.name });
     }
     if (from !== to) steps.push({ kind: 'change_plan', tenantId: t.id, name: t.name, from, to });
-    // ⛔ THE POSTURE IS PLANNED FROM ITS OWN LIVE STATE, NOT FROM "THE PLAN CHANGED". A run whose plan
-    // change landed and whose posture write failed leaves from == to; keyed on the plan alone the
-    // re-run planned nothing, the posture was never set, and `standard` was retired anyway. So the
-    // live licences posture is read and compared with the plan's — unknown (null) counts as wrong.
-    const want = planByoMode(to)!;
-    const live = await readTenantByoMode(t.id);
-    if (live !== want) steps.push({ kind: 'set_posture', tenantId: t.id, name: t.name, from: live, to: want });
   }
 
   for (const code of RETIRED_PLANS) {
@@ -211,26 +202,6 @@ export async function applyTenantMigration(
             },
           });
           results.push({ step, ok: true, detail: `${step.from} → ${step.to}` });
-          break;
-        }
-        case 'set_posture': {
-          if (failedTenants.has(step.tenantId)) {
-            results.push({ step, ok: false, detail: 'skipped: an earlier step for this tenant failed' });
-            break;
-          }
-          await adminMethod(client, 'setTenantByoMode')(step.tenantId, step.to);
-          await recordAudit({
-            actorId: null,
-            action: 'tenant.byo_mode',
-            category: 'tenant',
-            targetType: 'tenant',
-            targetId: step.tenantId,
-            tenantId: step.tenantId,
-            result: step.to,
-            resultTone: 'ok',
-            metadata: { operator, source: 'plan-migration', change: 'byo_mode', before: step.from, after: step.to },
-          });
-          results.push({ step, ok: true, detail: `${step.from ?? 'unknown'} → ${step.to}` });
           break;
         }
         case 'retire_blocked':

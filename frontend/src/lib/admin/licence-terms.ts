@@ -1,7 +1,7 @@
 // src/lib/admin/licence-terms.ts — pure helpers for the super_admin licence editor and the create
 // form on (platform)/tenants. Its own module (like license-chip.ts / parse-money.ts) so the parts
 // that decide WHAT IS SENT are testable under vitest's node env, without a Svelte component.
-import type { ByoMode, PatchTenantBody, TenantLicence, TenantStatus } from '$lib/types/admin';
+import type { PatchTenantBody, TenantLicence, TenantStatus } from '$lib/types/admin';
 
 /**
  * `<input type="date">` value → the ISO instant the backend takes (it refuses a naive string:
@@ -48,8 +48,6 @@ export interface LicenceDraft {
 	expiresAt: string;
 	/** seat cap as typed; '' = unlimited */
 	seats: string;
-	/** '' = unknown (licences could not be read) — never sent unless the operator picks one. */
-	byoMode: ByoMode | '';
 	status: TenantStatus;
 }
 
@@ -86,7 +84,6 @@ export function buildLicencePatch(original: LicenceDraft, draft: LicenceDraft): 
 	if (seats === undefined) return { ok: false, reason: 'seats_invalid' };
 	if (seats !== parseSeatsField(original.seats)) patch.maxMembers = seats;
 
-	if (draft.byoMode && draft.byoMode !== original.byoMode) patch.byoMode = draft.byoMode;
 	if (draft.status !== original.status) patch.status = draft.status;
 	return { ok: true, patch };
 }

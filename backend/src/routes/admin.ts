@@ -38,7 +38,7 @@ import {
   licencesAdminConfigured,
   isTenantLicenceSubject,
 } from '../services/licenses-admin';
-import { assertPlanAssignable, licencesUnavailable, readTenantByoMode } from '../services/tenant-service';
+import { assertPlanAssignable } from '../services/tenant-service';
 import { licenseStatesForTenants } from '../lib/license-status';
 import { BUNDLE_LIST, bundlesView, readLicenceBundles } from '../services/tenant-licence-bundles';
 import {
@@ -115,19 +115,15 @@ const createTenantSchema = z
     // identity created without them is stopped at Keycloak's VERIFY_PROFILE form on first sign-in.
     firstAdminFirstName: z.string().trim().min(1).max(80).optional(),
     firstAdminLastName: z.string().trim().min(1).max(80).optional(),
-    // Stated centrally at create (licences per-app BYO posture). No default: an unset posture
-    // fails closed (`byo_required`), so the super_admin chooses — unless the plan FIXES it
-    // (`local-llm` → local_allowed, `byo` → byo_required; services/plan-posture.ts).
-    byoMode: z.enum(['byo_required', 'local_allowed', 'platform_only']).optional(),
     // Billing terms: platform fee, seat fee (USD / month) and markup % (any may be 0).
     terms: tenantTermsSchema.optional(),
     // Seat cap (0044). Omitted / null = unlimited.
     maxMembers: z.number().int().positive().max(100_000).nullish(),
     industry: z.string().trim().min(1).max(120).nullish(),
-    // Per-tenant licence terms (0095). Omitted planCode (and no byoMode) = `NEW_TENANT_PLAN`
-    // (local-llm, services/plan-posture.ts) — NOT `LICENSE_PLAN_CODE`, which stays the fallback for
-    // existing NULL rows and for a create that states a byoMode. Omitted/null dates = from mint /
-    // perpetual.
+    // Per-tenant licence terms (0095). Omitted planCode = `NEW_TENANT_PLAN` (`byo`,
+    // services/plan-posture.ts) — NOT `LICENSE_PLAN_CODE`, which stays the fallback for existing
+    // NULL rows. The plan also decides the LLM posture, so there is no posture field (`.strict()`
+    // refuses one). Omitted/null dates = from mint / perpetual.
     planCode: PLAN_CODE.optional(),
     startsAt: ISO_DATE.nullish(),
     expiresAt: ISO_DATE.nullish(),
@@ -153,7 +149,6 @@ const patchTenantSchema = z
     // `null` CLEARS (start = from mint, expiry = perpetual); omitted = unchanged.
     startsAt: ISO_DATE.nullable().optional(),
     expiresAt: ISO_DATE.nullable().optional(),
-    byoMode: z.enum(['byo_required', 'local_allowed', 'platform_only']).optional(),
     terms: tenantTermsSchema.optional(),
   })
   .strict();
@@ -332,17 +327,12 @@ const createTenant = route(async (req) => {
     firstAdminEmail: body.firstAdminEmail,
     firstAdminFirstName: body.firstAdminFirstName,
     firstAdminLastName: body.firstAdminLastName,
-    byoMode: body.byoMode,
     terms: body.terms,
     maxMembers: body.maxMembers ?? null,
     industry: body.industry ?? null,
-    // A workspace created here with NOTHING chosen about LLM access (no plan, no posture) gets the
-    // platform's local model (early access: usable on day one). A caller that names a `byoMode`
-    // without a plan is choosing the posture by hand, which only a plan that does not fix it allows,
-    // so that keeps the deployment default as before. The signup-approval path
-    // (routes/onboarding.ts) defaults the same way via `newTenantPlanFor` (plan-posture.ts), which
-    // also maps an explicit `local_allowed` to local-llm.
-    planCode: body.planCode ?? (body.byoMode === undefined ? NEW_TENANT_PLAN : undefined),
+    // A workspace created here with no plan chosen brings its own keys, like every approved signup
+    // (routes/onboarding.ts).
+    planCode: body.planCode ?? NEW_TENANT_PLAN,
     startsAt: body.startsAt ?? null,
     expiresAt: body.expiresAt ?? null,
     licenceBundles: body.licenceBundles,
@@ -836,13 +826,13 @@ async function tenantView(id: string) {
  *              checked under the tenant row lock. `null` = unlimited.
  *   planCode / startsAt / expiresAt
  *              the licence terms — `changeTenantLicence` (mint new → swap → revoke old → re-issue
- *              member seats). Dates: `null` clears. 422 `plan_unknown` / `plan_retired`.
- *   byoMode    the tenant's BYO posture for this app in the licences registry.
+ *              member seats). Dates: `null` clears. 422 `plan_unknown` / `plan_retired`. The plan also
+ *              decides the LLM posture (services/plan-posture.ts), which cannot be set on its own.
  *   status     suspend → seats + licence revoked; reactivate → re-issued (on the tenant's terms).
  *
  * Everything is VALIDATED before anything is written (window, plan, seats ≥ usage, a free licences
- * name), then applied licence → name → seats → BYO → status, and each change type's audit row
- * (`tenant.licence_change`, `tenant.rename`, `tenant.seats`, `tenant.byo_mode`, `tenant.update`,
+ * name), then applied licence → name → seats → terms → status, and each change type's audit row
+ * (`tenant.licence_change`, `tenant.rename`, `tenant.seats`, `tenant.terms`, `tenant.update`,
  * each with `before` / `after`) is written the moment that step lands — so a later failure never
  * leaves an earlier change unaudited.
  */
@@ -877,13 +867,12 @@ const patchTenant = route(async (req, id) => {
     body.name === undefined &&
     body.status === undefined &&
     body.maxMembers === undefined &&
-    body.byoMode === undefined &&
     body.terms === undefined &&
     !termsRequested
   ) {
     throw badRequest(
       'no_changes',
-      'Provide name, status, maxMembers, planCode, startsAt, expiresAt, byoMode and/or terms',
+      'Provide name, status, maxMembers, planCode, startsAt, expiresAt and/or terms',
     );
   }
   // ⛔ AN OFFBOARDED WORKSPACE CANNOT BE REACTIVATED (0075). This is not tidiness — reactivation
@@ -893,7 +882,7 @@ const patchTenant = route(async (req, id) => {
   // and that not one human being can work in: a licence CP is
   // (potentially) billed for, an `active` row on the platform screen, and no way to notice from
   // either side. A rename is still allowed — bookkeeping on a dead row. Everything else is refused:
-  // licence terms, BYO posture and billing terms are commercial terms of a live customer, the seat
+  // licence terms and billing terms are commercial terms of a live customer, the seat
   // cap is part of the licence, and a status write in EITHER direction re-drives the seat calls
   // (`releaseSeatsForSuspend` / `restoreSeatsForReactivate`) against members who no longer exist.
   //
@@ -905,7 +894,6 @@ const patchTenant = route(async (req, id) => {
     (body.status !== undefined ||
       body.maxMembers !== undefined ||
       termsRequested ||
-      body.byoMode !== undefined ||
       body.terms !== undefined)
   ) {
     throw conflict(
@@ -930,26 +918,8 @@ const patchTenant = route(async (req, id) => {
       throw unprocessable('licence_window_invalid', 'The expiry must be after the start.');
     }
   }
-  if (body.byoMode !== undefined && !licencesAdminConfigured()) {
-    throw conflict(
-      'licences_not_configured',
-      'No licences service is configured in this deployment, so there is no BYO posture to set.',
-    );
-  }
-  // ⛔ THE PLAN FIXES THE POSTURE for `local-llm` (local_allowed) and `byo` (byo_required) —
-  // services/plan-posture.ts. A contradicting byoMode is refused; a plan CHANGE brings its posture
-  // with it, so a tenant moved onto `byo` cannot keep spending on the platform under a stale posture.
   const nextPlan = body.planCode ?? t.planCode;
   const planChanged = body.planCode !== undefined && body.planCode !== t.planCode;
-  const fixedByo = planByoMode(nextPlan);
-  if (fixedByo && body.byoMode !== undefined && body.byoMode !== fixedByo) {
-    throw unprocessable(
-      'byo_mode_fixed_by_plan',
-      `Plan '${nextPlan}' fixes the BYO posture to '${fixedByo}'.`,
-    );
-  }
-  const byoMode =
-    body.byoMode ?? (fixedByo && planChanged && licencesAdminConfigured() ? fixedByo : undefined);
   const nextSeats = body.maxMembers === undefined ? undefined : (body.maxMembers ?? null);
   if (nextSeats !== undefined && nextSeats !== null) {
     await withTenantTransaction(id!, (tx) => assertSeatsCover(tx, id!, nextSeats));
@@ -1092,23 +1062,7 @@ const patchTenant = route(async (req, id) => {
     }
   }
 
-  // (4) BYO posture — the licences registry owns it; CP keeps no copy.
-  if (byoMode !== undefined) {
-    const before = await readTenantByoMode(id!);
-    try {
-      await adminMethod(licensesAdmin(), 'setTenantByoMode')(id!, byoMode);
-    } catch (err) {
-      throw licencesUnavailable(err, `setting the BYO posture of ${id} failed`);
-    }
-    await audit({
-      action: 'tenant.byo_mode',
-      result: byoMode,
-      resultTone: 'ok',
-      metadata: { change: 'byo_mode', before, after: byoMode, fixedByPlan: body.byoMode === undefined },
-    });
-  }
-
-  // (4b) BILLING TERMS — billing is the system of record; one idempotent PUT, skipped when billing
+  // (4) BILLING TERMS — billing is the system of record; one idempotent PUT, skipped when billing
   // already states exactly these terms (services/tenant-terms.ts).
   let termsStatus: string | null = null;
   if (body.terms !== undefined) {
@@ -1271,7 +1225,6 @@ const getTenantLicence = route(async (req, id) => {
       liveError = err instanceof Error ? err.message : String(err);
     }
   }
-  const byoMode = await readTenantByoMode(id!);
   const now = Date.now();
   const expiresAt = view.licenceExpiresAt;
   const status =
@@ -1296,7 +1249,7 @@ const getTenantLicence = route(async (req, id) => {
     licensed: view.licensed,
     licenceId: view.licenceId,
     holder,
-    byoMode,
+    byoMode: planByoMode(view.planCode),
     licencesName: view.licencesName ?? (view.centralLink ? view.slug : null),
     centralLink: view.centralLink,
     centralConfigured: central,

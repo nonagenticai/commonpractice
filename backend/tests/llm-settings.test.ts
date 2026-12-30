@@ -11,7 +11,6 @@ import { decryptSecret } from '../src/host/secret-box';
 import { __setSnapshotOverrideForTests, buildSnapshot } from '../src/host/policy-store';
 import { providerCatalog } from '../src/ai/llm/provider-catalog';
 import { config } from '../src/config';
-import { __setByoPostureForTests } from '../src/services/byo-posture';
 import type { User } from '../src/types';
 
 const USER_ID = '00000000-0000-0000-0000-00000010b001';
@@ -111,7 +110,7 @@ afterAll(async () => {
 test('GET before any config → {configured:false}', async () => {
   const res = await call('GET');
   expect(res.status).toBe(200);
-  // `byoMode` is the licences posture (null = unknown: issuance is off in the test env).
+  // `byoMode` is the plan's posture (null = not enforced: issuance is off in the test env).
   expect(await res.json()).toEqual({ configured: false, byoMode: null });
 });
 
@@ -650,53 +649,23 @@ test('a successful save DECLARES credential_source=tenant_byo (migration 0091)',
   expect(row!.credential_source).not.toBe('tenant_byo');
 }, 30_000);
 
-// ---- platform_only: bringing your own key is switched OFF ------------------------------------
-//
-// ⛔ CP used to check only `byo_required`, so a `platform_only` (demo/trial) workspace could save a
-// key here and `ai/llm/select.ts` would then use it — `platform_only` behaved like `local_allowed`.
-// The agent workers already refuse it (worker_management `_router.py`). The save now does too.
-async function withByoMode<T>(mode: 'local_allowed' | 'byo_required' | 'platform_only', fn: () => Promise<T>) {
+// ---- the workspace's posture is its plan's; an own key can be saved on every plan ---------------
+test.each([
+  ['local-llm', 'local_allowed'],
+  ['byo', 'byo_required'],
+  ['standard', 'byo_required'],
+])('plan %s: GET reports %s, and the workspace may store its own key', async (planCode, posture) => {
   const cfg = config.license as { issuanceEnabled: boolean };
   const before = cfg.issuanceEnabled;
   cfg.issuanceEnabled = true;
-  __setByoPostureForTests({ resolver: async () => mode });
   try {
-    return await fn();
-  } finally {
-    cfg.issuanceEnabled = before;
-    __setByoPostureForTests(undefined);
-  }
-}
-
-test('platform_only: a PUT carrying a key is REFUSED 403 llm_byo_disabled and nothing is stored', async () => {
-  let probed = 0;
-  __setLlmKeyProbeForTests(async () => {
-    probed++;
-  });
-  await withByoMode('platform_only', async () => {
-    const res = await call('PUT', { provider: 'anthropic', model: 'claude-sonnet-4-6', apiKey: 'sk-ant-DEMO' });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: string }).error).toBe('llm_byo_disabled');
-    // The GET tells the screen why the key field is off.
-    const got = (await (await call('GET')).json()) as { byoMode: string | null };
-    expect(got.byoMode).toBe('platform_only');
-  });
-  expect(await storedRow()).toBeUndefined();
-  // Refused BEFORE the probe: the key is never even sent to its vendor.
-  expect(probed).toBe(0);
-}, 30_000);
-
-test('platform_only: a keyless save (the platform local model) still works', async () => {
-  await withByoMode('platform_only', async () => {
-    const res = await call('PUT', { provider: 'openai_compatible', model: 'local-llm', baseUrl: LOCAL_BASE });
-    expect(res.status).toBe(200);
-  });
-}, 30_000);
-
-test('local_allowed: the same keyed PUT is accepted (the refusal is platform_only-specific)', async () => {
-  await withByoMode('local_allowed', async () => {
+    await db.update(tenants).set({ plan_code: planCode }).where(eq(tenants.id, USER_ID));
+    expect(await (await call('GET')).json()).toEqual({ configured: false, byoMode: posture });
     const res = await call('PUT', { provider: 'anthropic', model: 'claude-sonnet-4-6', apiKey: 'sk-ant-OWN' });
     expect(res.status).toBe(200);
-  });
-  expect((await storedRow())!.credential_source).toBe('tenant_byo');
+    expect((await storedRow())!.credential_source).toBe('tenant_byo');
+    expect(((await (await call('GET')).json()) as { byoMode: string }).byoMode).toBe(posture);
+  } finally {
+    cfg.issuanceEnabled = before;
+  }
 }, 30_000);

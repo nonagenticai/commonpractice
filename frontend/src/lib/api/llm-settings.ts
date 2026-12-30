@@ -4,6 +4,7 @@
 import { authFetch } from './auth-fetch';
 import { parseBody, nonJsonErrorMessage, detailsFrom } from './parse';
 import type { ConnectionTestResult } from '$lib/i18n/connection-test-label';
+import type { ByoMode } from '$lib/types/admin';
 
 /**
  * ⛔ A THIRD COPY OF `ApiError` (./blocks holds the canonical one and the full ⛔ block). `details`
@@ -64,12 +65,9 @@ export interface LlmSettings {
 	temperature?: number | null;
 	params?: Record<string, unknown> | null;
 	hasKey?: boolean;
-	/**
-	 * The workspace's LLM-access posture (licences `byo_mode`); `null`/absent = unknown (no licences
-	 * service, or an older backend). `platform_only` switches bringing-your-own-key OFF: the backend
-	 * refuses to store a key (403 `llm_byo_disabled`) and ignores one stored earlier.
-	 */
-	byoMode?: 'byo_required' | 'local_allowed' | 'platform_only' | null;
+	/** The workspace's LLM-access posture, derived from its plan by the backend; `null` when the
+	 *  backend does not issue licences (local dev). Informational: an own key may always be stored. */
+	byoMode?: ByoMode | null;
 }
 
 /** PUT body — omit `apiKey` to leave the stored key untouched. */

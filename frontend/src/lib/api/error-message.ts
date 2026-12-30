@@ -71,7 +71,6 @@ export type ForbiddenCode =
 	| 'self_review_not_allowed'
 	| 'user_offboarded'
 	| 'llm_byo_key_required'
-	| 'llm_byo_disabled'
 	| 'llm_platform_local_only'
 	| 'no_workspace'
 	| 'invite_email_mismatch'
@@ -158,10 +157,6 @@ const FORBIDDEN_MESSAGES: Record<ForbiddenCode, () => string> = {
 	// who can fix it in the next thirty seconds, so the sentence points them there — the same
 	// "accurate block beats an accusation-shaped default" argument `license_seat_required` makes.
 	llm_byo_key_required: () => m.error_llm_byo_key_required({ path: llmSettingsPath() }),
-	// The mirror image (services/byo-posture.ts `TenantByoDisabledError`): a `platform_only`
-	// (demo/trial) workspace tried to SAVE a provider key of its own on LLM settings. Bringing your
-	// own key is switched off for it, so the key was not stored.
-	llm_byo_disabled: () => m.error_llm_byo_disabled(),
 	// services/byo-posture.ts `PlatformLocalOnlyError`: the call would have reached a commercial model
 	// on a credential that is not the tenant's own key. The platform never pays for a commercial model,
 	// so the repair is the same gesture as llm_byo_key_required: add your own key on LLM settings.
@@ -1396,10 +1391,6 @@ const OFF_PATH_REFUSAL_MESSAGES: Record<string, ValidationCopy> = {
 	seats_below_usage: () => m.error_seats_below_usage(),
 	plan_unknown: () => m.error_plan_unknown(),
 	plan_retired: () => m.error_plan_retired(),
-	// services/tenant-service.ts + routes/admin.ts (Part B): `local-llm` / `byo` FIX the BYO posture.
-	// The forms lock the select, so these are reached only by a stale tab or a direct API caller.
-	byo_mode_fixed_by_plan: () => m.error_byo_mode_fixed_by_plan(),
-	byo_mode_required: () => m.error_byo_mode_required(),
 	// routes/admin.ts `topUpBudget` (Part B, prepaid credit): billing has no money budget for this
 	// workspace yet / the feature is switched off; and a refused top-up (key reuse, currency clash).
 	billing_topup_unavailable: () => m.error_billing_topup_unavailable(),

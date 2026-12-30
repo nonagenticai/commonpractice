@@ -154,8 +154,9 @@ export interface TenantBudgetResponse {
 	seats: SeatUsage;
 }
 
-/** A tenant's LLM posture, set at creation (licences `byo_mode`). */
-export type ByoMode = 'byo_required' | 'local_allowed' | 'platform_only';
+/** A tenant's LLM posture: derived from its plan (`local-llm` → `local_allowed`, any other plan →
+ *  `byo_required`). Reported by the backend, never sent. */
+export type ByoMode = 'byo_required' | 'local_allowed';
 
 /** How the tenant is linked to the central licences registry. */
 export type CentralLink = 'registered' | 'adopted';
@@ -169,8 +170,6 @@ export interface CreateTenantBody {
 	/** Both REQUIRED with `firstAdminEmail` (422 otherwise): the realm requires first + last name. */
 	firstAdminFirstName?: string;
 	firstAdminLastName?: string;
-	/** Omitted when the plan fixes it (`local-llm` / `byo`) — the backend refuses a contradiction. */
-	byoMode?: ByoMode;
 	/** Billing terms (platform fee, seat fee, markup %); omitted = none written. */
 	terms?: TenantTerms;
 	maxMembers?: number | null;
@@ -226,7 +225,6 @@ export interface PatchTenantBody {
 	planCode?: string;
 	startsAt?: string | null;
 	expiresAt?: string | null;
-	byoMode?: ByoMode;
 	/** Billing terms — written to billing (one idempotent PUT; nothing when unchanged). */
 	terms?: TenantTerms;
 }
@@ -296,8 +294,8 @@ export interface TenantLicence {
 	tenantStatus: TenantStatus;
 	licensed: boolean;
 	licenceId: string | null;
-	/** null = licences could not be read (or is not configured). */
-	byoMode: ByoMode | null;
+	/** Derived from `planCode`. */
+	byoMode: ByoMode;
 	licencesName: string | null;
 	centralLink: CentralLink | null;
 	centralConfigured: boolean;
@@ -389,7 +387,7 @@ export interface PendingInviteView {
 export type ApproveSignupBody =
 	// Both optional on a new workspace: no name → the server's default (`suggested_tenant_name`,
 	// auto-suffixed if taken); no posture → the one the plan fixes.
-	| { mode: 'new_tenant'; tenantName?: string; byoMode?: ByoMode }
+	| { mode: 'new_tenant'; tenantName?: string }
 	| { mode: 'existing'; tenantId: string; role: TenantRole };
 
 /** POST /api/signup-approvals/invite — the super_admin's pre-approved early-access invite. */

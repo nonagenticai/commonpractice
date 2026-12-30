@@ -125,7 +125,7 @@ async function render(saved: {
 	model: string;
 	baseUrl: string | null;
 	hasKey: boolean;
-	byoMode?: 'byo_required' | 'local_allowed' | 'platform_only' | null;
+	byoMode?: 'byo_required' | 'local_allowed' | null;
 }): Promise<HTMLElement> {
 	catalog.mockResolvedValue({ providers: PRESETS });
 	get.mockResolvedValue({
@@ -274,24 +274,10 @@ describe('3 · THE OVER-CORRECTION GUARD — same-vendor edits keep the key', ()
 	});
 });
 
-describe('4 · platform_only: bringing your own key is switched off', () => {
-	// ⛔ The backend refuses a key from a platform_only (demo/trial) workspace with 403
-	// `llm_byo_disabled` and ignores one stored earlier. Before this, the screen offered the key
-	// field and Save as if the key would be used.
-	it('the key field is disabled, the reason is shown, and a key-requiring vendor cannot be saved', async () => {
-		await render({ ...OPENAI_TENANT, byoMode: 'platform_only' });
-		expect(apiKeyInput()!.disabled).toBe(true);
-		expect(target!.querySelector('.byo-locked')?.textContent).toBe('llmset_byo_locked');
-		expect(saveButton().disabled).toBe(true);
-		// The platform's own local model needs no key, so it stays saveable.
-		await setValue(providerSelect(), 'local', 'change');
-		expect(saveButton().disabled).toBe(false);
-	});
-
-	it('local_allowed: the same tenant keeps an editable key field and no lock note', async () => {
-		await render({ ...OPENAI_TENANT, byoMode: 'local_allowed' });
+describe('4 · an own key may be stored under every posture', () => {
+	it.each(['byo_required', 'local_allowed', null] as const)('%s: the key field is editable and a key can be saved', async (byoMode) => {
+		await render({ ...OPENAI_TENANT, byoMode });
 		expect(apiKeyInput()!.disabled).toBe(false);
-		expect(target!.querySelector('.byo-locked')).toBeNull();
 		expect(saveButton().disabled).toBe(false);
 	});
 });

@@ -93,7 +93,7 @@ import {
 } from '../services/tenant-provisioning';
 import { tenantInvites, type SignupApproveEffect } from '../db/schema';
 import { normaliseSignupLocale, SIGNUP_LOCALES } from '../utils/signup-locale';
-import { newTenantPlanFor } from '../services/plan-posture';
+import { NEW_TENANT_PLAN } from '../services/plan-posture';
 import { sameTenantId, tenantIdSchema } from '../utils/tenant-id';
 import { multiLine, multiLineText, singleLineText } from '../utils/untrusted-text';
 import type { Router } from '../utils/router';
@@ -132,7 +132,6 @@ const intakeSchema = z
     turnstileToken: turnstileTokenSchema.optional(),
   })
   .strict();
-const byoModeSchema = z.enum(['byo_required', 'local_allowed', 'platform_only']);
 /** Self-signup approval: `<name>`, `<name>-2` … `<name>-10` before giving up with a 409. */
 const SELF_SIGNUP_NAME_ATTEMPTS = 10;
 // No `mode` = `existing` (the target defaults to the approval's assigned / matched tenant).
@@ -145,10 +144,7 @@ const approveSchema = z.preprocess(
         // Optional since early access (George 2026-10-14): omitted → `defaultTenantName` (company,
         // else the email's organisation, else the requester's name).
         tenantName: z.string().trim().min(2).max(120).optional(),
-        // Optional: omitted (or `local_allowed`) → the workspace is on NEW_TENANT_PLAN (local-llm),
-        // the same default as POST /api/tenants. Another posture → the deployment default plan, as
-        // before (`byo` fixes byo_required; a plan that fixes none answers 422 if it is omitted).
-        byoMode: byoModeSchema.optional(),
+        // No plan or posture here: a signup's workspace is always on NEW_TENANT_PLAN (`byo`).
       })
       .strict(),
     z
@@ -670,7 +666,7 @@ async function seatKnownIdentity(args: {
 
 /**
  * POST /api/signup-approvals/:id/approve
- *   `{mode:'new_tenant', tenantName, byoMode}` — create the workspace, requester = tenant_admin.
+ *   `{mode:'new_tenant', tenantName}` — create the workspace, requester = tenant_admin.
  *   `{mode:'existing', tenantId?, role?}`      — seat the requester in an existing workspace.
  *
  * A request carrying the requester's sub is seated directly ONLY when the realm confirms that sub
@@ -951,10 +947,7 @@ async function approveClaimed(
     // typing a name) never sets it and still gets the 409.
     const created = await createTenant({
       name: tenantName,
-      byoMode: body.byoMode,
-      // Early access: a signup approved with no plan gets the platform's local model (usable on
-      // day one), like a workspace created in Platform → Tenants (plan-posture.ts NEW_TENANT_PLAN).
-      planCode: newTenantPlanFor(body.byoMode),
+      planCode: NEW_TENANT_PLAN,
       actor: { id: actor.id, email: actor.email },
       autoSuffixName: { maxAttempts: SELF_SIGNUP_NAME_ATTEMPTS },
       // The resume marker, born with the row (see `tenantFoundedByApproval`).
@@ -1218,8 +1211,8 @@ const earlyAccessInviteSchema = z
 /**
  * POST /api/signup-approvals/invite — invite a person straight into early access, without them
  * submitting the public form (George 2026-10-19). Records a signup row (`source: 'invite'`) and runs
- * the SAME approve path as POST /:id/approve with `{mode: 'new_tenant'}`: a new workspace on the
- * platform's local model, the requester its tenant_admin, an invite email (Keycloak's set-password
+ * the SAME approve path as POST /:id/approve with `{mode: 'new_tenant'}`: a new workspace on
+ * the `byo` plan, the requester its tenant_admin, an invite email (Keycloak's set-password
  * email for a new identity) and the Telegram decision notice.
  *
  * A new row carries no `keycloak_sub`, so approve INVITES the address — exactly as for a queued

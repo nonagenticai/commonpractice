@@ -188,8 +188,8 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		}));
 		await render();
 		const help = () => host.querySelector('[data-testid="create-plan-help"]')?.textContent ?? null;
-		// A new workspace starts on the platform's local model (NEW_TENANT_PLAN), not the deployment default.
-		expect(help()).toBe('admin_plan_help_local_llm');
+		// A new workspace brings its own key (NEW_TENANT_PLAN), whatever the deployment default is.
+		expect(help()).toBe('admin_plan_help_byo');
 		type('#tplan', 'standard');
 		expect(help()).toBeNull(); // standard: no plan-specific help
 		type('#tplan', 'local-llm');
@@ -200,40 +200,50 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		expect(help()).toBeNull();
 	});
 
-	it("⛔ switching standard → byo → standard restores the posture the operator CHOSE, not byo_required", async () => {
+	it('⛔ the LLM access follows the SELECTED plan, and what is sent is the plan alone', async () => {
 		plans.mockImplementation(async () => ({
 			app: 'commonpractice',
 			defaultPlanCode: 'standard',
-			plans: [plan(), plan({ id: 'p-byo', code: 'byo', isDefault: false })],
+			plans: [
+				plan(),
+				plan({ id: 'p-local', code: 'local-llm', isDefault: false }),
+				plan({ id: 'p-byo', code: 'byo', isDefault: false })
+			],
 			capabilities: { canRetire: true }
 		}));
 		createTenant.mockResolvedValue(created(null));
 		await render();
 		type('#tname', 'Globex');
-		type('#tbyo', 'local_allowed'); // the operator's own choice
-		type('#tplan', 'byo');
+		const shown = () => [
+			host.querySelector('[data-testid="create-byo-value"]')?.textContent?.trim(),
+			host.querySelector('[data-testid="create-byo-help"]')?.textContent?.trim()
+		];
+		const required = ['admin_tenants_byo_required', 'admin_tenants_byo_help_byo_required'];
+		expect(shown()).toEqual(required); // the form starts on byo
+		type('#tplan', 'local-llm');
 		await settle();
-		// Fixed by the plan: read-only text, no select.
-		expect(host.querySelector('[data-testid="create-byo-value"]')?.textContent?.trim()).toBe('admin_tenants_byo_required');
+		expect(shown()).toEqual(['admin_tenants_byo_local_allowed', 'admin_tenants_byo_help_local_allowed']);
 		type('#tplan', 'standard');
 		await settle();
-		expect(host.querySelector<HTMLSelectElement>('#tbyo')!.value).toBe('local_allowed');
+		expect(shown(), 'standard does not include the platform model').toEqual(required);
 		await submit();
-		expect((createTenant.mock.calls[0]![0] as Record<string, unknown>).byoMode).toBe('local_allowed');
+		expect(createTenant.mock.calls[0]![0]).toEqual({ name: 'Globex', planCode: 'standard' });
 	});
 
-	it('⛔ a plan that FIXES the LLM access shows it as text — no (disabled) select, one non-repeating hint', async () => {
+	it('⛔ the LLM access is read-only text under every plan — no select, one non-repeating hint', async () => {
 		// It used to be a disabled <select> plus "Set by the plan: <mode>." — a dropdown that does
 		// not open, followed by a hint repeating it.
 		createTenant.mockResolvedValue(created(null));
 		await render();
 		type('#tplan', 'standard');
-		expect(host.querySelector('select#tbyo'), 'the editable select is missing for a non-fixing plan').not.toBeNull();
+		await settle();
+		expect(host.querySelector('select#tbyo'), 'an editable posture is offered').toBeNull();
+		expect(host.querySelector('p#tbyo')?.textContent?.trim()).toBe('admin_tenants_byo_required');
 		type('#tname', 'Globex');
 		type('#tplan', 'local-llm');
 		await settle();
 		const field = host.querySelector('[data-testid="create-byo-help"]')!.closest('.field')!;
-		expect(field.querySelector('select'), 'a select is rendered for a plan-fixed LLM access').toBeNull();
+		expect(field.querySelector('select'), 'a select is rendered for the LLM access').toBeNull();
 		expect(host.querySelector('[data-testid="create-byo"]')).toBeNull();
 		const value = host.querySelector('[data-testid="create-byo-value"]');
 		expect(value?.textContent?.trim()).toBe('admin_tenants_byo_local_allowed');
@@ -246,22 +256,33 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		expect(fixed.length).toBe(1);
 		expect(fixed[0]!.textContent).toBe('admin_tenants_byo_fixed_by_plan');
 		expect(host.querySelector('[data-testid="create-byo-help"]')?.textContent?.trim()).toBe('admin_tenants_byo_help_local_allowed');
-		// What is sent is unchanged: the plan decides, so no byoMode is sent.
+		// The plan decides, so no byoMode is sent.
 		await submit();
 		const body = createTenant.mock.calls[0]![0] as Record<string, unknown>;
 		expect(body.planCode).toBe('local-llm');
 		expect('byoMode' in body).toBe(false);
 	});
 
-	it('⛔ early access: local-llm is pre-selected for a NEW workspace, not the deployment default — no budget, no adopt id', async () => {
+	it('⛔ byo is pre-selected for a NEW workspace, not the deployment default — no budget, no adopt id', async () => {
+		plans.mockImplementation(async () => ({
+			app: 'commonpractice',
+			defaultPlanCode: 'standard',
+			plans: [
+				plan(),
+				plan({ id: 'p-local', code: 'local-llm', isDefault: false }),
+				plan({ id: 'p-byo', code: 'byo', isDefault: false }),
+				plan({ id: 'p-old', code: 'retired', isDefault: false, revoked: true })
+			],
+			capabilities: { canRetire: true }
+		}));
 		createTenant.mockResolvedValue(created(null));
 		await render();
 		expect(host.querySelector('#tbudget'), 'the welcome-budget input is still on the create form').toBeNull();
 		const select = host.querySelector<HTMLSelectElement>('#tplan')!;
-		// The catalogue's deployment default is `standard`; a new workspace still starts on local-llm.
-		expect(select.value, 'local-llm is not pre-selected').toBe('local-llm');
+		// The catalogue's deployment default is `standard`; a new workspace still starts on byo.
+		expect(select.value, 'byo is not pre-selected').toBe('byo');
 		// A retired plan can never be newly assigned (422 plan_retired) — it is not offered.
-		expect([...select.options].map((o) => o.value)).toEqual(['standard', 'local-llm']);
+		expect([...select.options].map((o) => o.value)).toEqual(['standard', 'local-llm', 'byo']);
 		type('#tname', 'Globex');
 		type('#tadmin', 'boss@globex.com');
 		type('#tadmin-first', 'Ann');
@@ -269,25 +290,25 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		await submit();
 		expect(createTenant).toHaveBeenCalledTimes(1);
 		const body = createTenant.mock.calls[0]![0] as Record<string, unknown>;
-		// local-llm FIXES the posture, so no byoMode is sent.
+		// The plan decides the posture, so no byoMode is sent.
 		expect(body).toEqual({
 			name: 'Globex',
 			firstAdminEmail: 'boss@globex.com',
 			firstAdminFirstName: 'Ann',
 			firstAdminLastName: 'de Lee',
-			planCode: 'local-llm'
+			planCode: 'byo'
 		});
 	});
 
-	it('local-llm missing or retired in the catalogue → falls back to the live deployment default', async () => {
+	it('byo missing or retired in the catalogue → falls back to the live deployment default', async () => {
 		plans.mockImplementation(async () => ({
 			app: 'commonpractice',
-			defaultPlanCode: 'byo',
-			plans: [plan({ id: 'p-byo', code: 'byo' }), plan({ id: 'p-local', code: 'local-llm', isDefault: false, revoked: true })],
+			defaultPlanCode: 'standard',
+			plans: [plan(), plan({ id: 'p-byo', code: 'byo', isDefault: false, revoked: true })],
 			capabilities: { canRetire: true }
 		}));
 		await render();
-		expect(host.querySelector<HTMLSelectElement>('#tplan')!.value).toBe('byo');
+		expect(host.querySelector<HTMLSelectElement>('#tplan')!.value).toBe('standard');
 	});
 
 	// ⛔ The realm requires first + last name; an identity minted without them stopped a brand-new
@@ -338,8 +359,7 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 		type('#tname', 'Globex');
 		await submit();
 		expect(createTenant.mock.calls[0]![0]).not.toHaveProperty('planCode');
-		// The backend then applies NEW_TENANT_PLAN (local-llm), which FIXES the posture: sending a
-		// byoMode here would contradict it (422 byo_mode_fixed_by_plan).
+		// The backend then applies NEW_TENANT_PLAN (byo). byoMode is an unknown field to it (422).
 		expect(createTenant.mock.calls[0]![0]).not.toHaveProperty('byoMode');
 	});
 
@@ -459,21 +479,6 @@ describe('tenants create form (A2: CP-owned licences tenant)', () => {
 			'admin_tenants_licences_name_short:acme-bv-cp'
 		);
 		// The central-link chip moved to the tenant's own page with the rest of the detail.
-	});
-
-	it('⛔ the BYO help under the select follows the SELECTED mode', async () => {
-		await render();
-		type('#tplan', 'standard'); // a plan that leaves the posture to the operator
-		const help = () => host.querySelector('[data-testid="create-byo-help"]')?.textContent?.trim();
-		expect(help()).toBe('admin_tenants_byo_help_byo_required');
-		type('#tbyo', 'local_allowed');
-		expect(help()).toBe('admin_tenants_byo_help_local_allowed');
-		type('#tbyo', 'platform_only');
-		expect(help()).toBe('admin_tenants_byo_help_platform_only');
-		createTenant.mockResolvedValue(created(null));
-		type('#tname', 'Globex');
-		await submit();
-		expect((createTenant.mock.calls[0]![0] as Record<string, unknown>).byoMode).toBe('platform_only');
 	});
 
 	it('every create field explains itself, and the selected plan shows its limits', async () => {

@@ -241,7 +241,7 @@ export function newSignupPayload(n: NewSignupNotice, cfg = signupTelegramConfig(
   m.plain(`Pending signups: ${n.pendingTotal ?? '—'}\n`)
     .plain(`Signup id: ${n.id}\n\n`)
     .plain(
-      'Approve creates the workspace now (default name, local model) and emails the set-password link. ' +
+      'Approve creates the workspace now (default name, own LLM key) and emails the set-password link. ' +
         'Open in CommonPractice to choose a name or plan first.',
     );
   return {

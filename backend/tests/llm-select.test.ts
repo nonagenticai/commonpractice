@@ -12,7 +12,6 @@ import { encryptSecret } from '../src/host/secret-box';
 import { config } from '../src/config';
 import type { LlmProvider } from '../src/ai/llm/provider';
 import {
-  __setByoPostureForTests,
   TenantByoKeyRequiredError,
   TENANT_BYO_KEY_REQUIRED_CODE,
   PlatformLocalOnlyError,
@@ -365,30 +364,28 @@ test('a stored key that will NOT decrypt REFUSES — it must not silently spend 
 
 // ---- byo_required posture: a keyless tenant must NEVER run on the platform credential ----
 //
-// The posture comes from the licences service (services/byo-posture.ts); here the resolver is
-// injected. Issuance is forced ON because an issuance-off environment (no licences service) does
-// not enforce a posture it cannot read.
+// The posture is the plan's (services/plan-posture.ts), read from the workspace's own row. Issuance is
+// forced ON because an issuance-off environment enforces it only for the `byo` plan.
 
 async function withPosture<T>(
-  resolver: (tenantId: string) => Promise<'local_allowed' | 'byo_required' | 'platform_only'>,
+  planCode: string,
   fn: () => Promise<T>,
 ): Promise<T> {
   const cfg = config.license as { issuanceEnabled: boolean };
   const before = cfg.issuanceEnabled;
   cfg.issuanceEnabled = true;
-  __setByoPostureForTests({ resolver });
+  await db.update(tenants).set({ plan_code: planCode }).where(inArray(tenants.id, ALL));
   try {
     return await fn();
   } finally {
     cfg.issuanceEnabled = before;
-    __setByoPostureForTests(undefined);
   }
 }
 
-test('byo_required + keyless row → REFUSED, never the platform credential', async () => {
+test.each(['byo', 'standard'])('%s plan + keyless row → REFUSED, never the platform credential', async (planCode) => {
   await db.insert(tenantLlmSettings).values({ tenant_id: T.nokey, provider: 'anthropic', model: 'stub' });
   await withPosture(
-    async () => 'byo_required',
+    planCode,
     async () => {
       await expect(resolveChatProvider({ tenantId: T.nokey, model: 'm' })).rejects.toBeInstanceOf(
         TenantByoKeyRequiredError,
@@ -399,7 +396,7 @@ test('byo_required + keyless row → REFUSED, never the platform credential', as
 
 test('byo_required + NO settings row → REFUSED (the env adapter is the platform too)', async () => {
   await withPosture(
-    async () => 'byo_required',
+    'byo',
     async () => {
       await expect(
         resolveChatProvider({ tenantId: '0e5d0000-0000-4000-8000-0000000d0e5f', model: 'm' }),
@@ -417,27 +414,19 @@ test('byo_required WITH its own key → resolves normally as tenant_byo (the pos
     // Declared since 0091 — the label is read off the column now, not inferred from the ciphertext.
     credential_source: 'tenant_byo',
   });
-  let asked = 0;
   await withPosture(
-    async () => {
-      asked++;
-      return 'byo_required';
-    },
+    'byo',
     async () => {
       const sel = await resolveChatProvider({ tenantId: T.anthropic, model: 'm' });
       expect(sel.credentialSource).toBe('tenant_byo');
     },
   );
-  // ⚠️ THIS USED TO ASSERT 0 ("a tenant with its own key never needs the licences round trip").
-  // Since `platform_only` is honoured, an OWN key (`tenant_byo`) is exactly the row that must ask:
-  // a platform_only tenant's own key is switched off. One read, then the 60 s cache.
-  expect(asked).toBe(1);
 });
 
 test('local_allowed + keyless row → still falls back (trial/managed is unaffected)', async () => {
   await db.insert(tenantLlmSettings).values({ tenant_id: T.nokey, provider: 'anthropic', model: 'stub' });
   await withPosture(
-    async () => 'local_allowed',
+    'local-llm',
     async () => {
       const sel = await resolveChatProvider({ tenantId: T.nokey, model: 'm' });
       expect(sel.credentialSource).not.toBe('tenant_byo');
@@ -445,52 +434,7 @@ test('local_allowed + keyless row → still falls back (trial/managed is unaffec
   );
 });
 
-test('posture read FAILS with nothing known → fail CLOSED (refuse), never fail open onto the platform', async () => {
-  await db.insert(tenantLlmSettings).values({ tenant_id: T.nokey, provider: 'anthropic', model: 'stub' });
-  await withPosture(
-    async () => {
-      throw new Error('licenses down');
-    },
-    async () => {
-      await expect(resolveChatProvider({ tenantId: T.nokey, model: 'm' })).rejects.toBeInstanceOf(
-        TenantByoKeyRequiredError,
-      );
-    },
-  );
-});
-
-// ---- platform_only: the tenant's OWN key is switched off; always the platform path ----------
-//
-// ⛔ CP used to check only `byo_required`, so a `platform_only` (demo/trial) tenant's saved key was
-// still decrypted and sent: inside CP `platform_only` behaved exactly like `local_allowed`. The
-// agent workers ignore such a row (worker_management `factory/llm_config_resolver.py`); so does CP.
-
-test('platform_only + its OWN key (tenant_byo) → the key is IGNORED, the platform path is used', async () => {
-  await db.insert(tenantLlmSettings).values({
-    tenant_id: T.anthropic,
-    provider: 'anthropic',
-    model: 'claude-haiku-4-5',
-    api_key_encrypted: encryptSecret('sk-ant-OWN-KEY'),
-    credential_source: 'tenant_byo',
-  });
-  await withPosture(
-    async () => 'platform_only',
-    async () => {
-      const sel = await resolveChatProvider({ tenantId: T.anthropic, model: 'req-model' });
-      // Not the tenant's adapter, not billed as BYO, not the tenant's pinned model. With no env
-      // key in the test env the platform path is the stub; in prod it is the inference-router.
-      expect(sel.provider).not.toBeInstanceOf(AnthropicProvider);
-      expect(sel.credentialSource).not.toBe('tenant_byo');
-      expect(sel.model).toBe('req-model');
-      // The runner keeps its mode-driven (platform) provider rather than the tenant's row.
-      expect(
-        await resolveTenantChatProviderIfConfigured({ tenantId: T.anthropic, model: 'req-model' }),
-      ).toBeNull();
-    },
-  );
-});
-
-test('platform_only + a PLATFORM-funded key (trial_managed) at the local router → still used', async () => {
+test('local_allowed + a PLATFORM-funded key (trial_managed) at the local router → used', async () => {
   await db.insert(tenantLlmSettings).values({
     tenant_id: T.anthropic,
     provider: 'openai_compatible',
@@ -500,7 +444,7 @@ test('platform_only + a PLATFORM-funded key (trial_managed) at the local router 
     credential_source: 'trial_managed',
   });
   await withPosture(
-    async () => 'platform_only',
+    'local-llm',
     async () => {
       const sel = await resolveChatProvider({ tenantId: T.anthropic, model: 'm' });
       expect(sel.provider).toBeInstanceOf(OpenAiProvider);
@@ -509,7 +453,7 @@ test('platform_only + a PLATFORM-funded key (trial_managed) at the local router 
   );
 });
 
-test('local_allowed + its OWN key → the key IS used (the lock is platform_only-specific)', async () => {
+test('local_allowed + its OWN key → the key IS used, in chat and on the runner path', async () => {
   await db.insert(tenantLlmSettings).values({
     tenant_id: T.anthropic,
     provider: 'anthropic',
@@ -518,11 +462,14 @@ test('local_allowed + its OWN key → the key IS used (the lock is platform_only
     credential_source: 'tenant_byo',
   });
   await withPosture(
-    async () => 'local_allowed',
+    'local-llm',
     async () => {
       const sel = await resolveChatProvider({ tenantId: T.anthropic, model: 'm' });
       expect(sel.provider).toBeInstanceOf(AnthropicProvider);
       expect(sel.credentialSource).toBe('tenant_byo');
+      const runner = await resolveTenantChatProviderIfConfigured({ tenantId: T.anthropic, model: 'm' });
+      expect(runner?.provider).toBeInstanceOf(AnthropicProvider);
+      expect(runner?.credentialSource).toBe('tenant_byo');
     },
   );
 });
@@ -538,7 +485,7 @@ test('byo_required + a PLATFORM-funded key (welcome-budget grant) → REFUSED, t
     credential_source: 'trial_managed',
   });
   await withPosture(
-    async () => 'byo_required',
+    'byo',
     async () => {
       await expect(resolveChatProvider({ tenantId: T.anthropic, model: 'm' })).rejects.toBeInstanceOf(
         TenantByoKeyRequiredError,
@@ -547,37 +494,11 @@ test('byo_required + a PLATFORM-funded key (welcome-budget grant) → REFUSED, t
   );
 });
 
-test('⛔ RUNNER path, platform_only + own key → null (the mode-driven platform provider), even with a router configured', async () => {
-  // The runner gate in `resolveTenantChatProviderIfConfigured` had no test: without an env key the
-  // env fallback is the stub, which that function ALSO maps to null, so deleting the gate left the
-  // suite green. With a platform env key present, the gate is the only thing that keeps the runner
-  // on its mode-driven provider instead of switching it to an adapter.
-  await db.insert(tenantLlmSettings).values({
-    tenant_id: T.anthropic,
-    provider: 'anthropic',
-    model: 'claude-haiku-4-5',
-    api_key_encrypted: encryptSecret('sk-ant-OWN-KEY'),
-    credential_source: 'tenant_byo',
-  });
-  // With a router configured, `resolveChatProvider` would take the router path (and refuse or need
-  // a router token) — the gate is the only thing that returns null here.
-  await withRouterBase(LOCAL_BASE, () =>
-    withPosture(
-      async () => 'platform_only',
-      async () => {
-        expect(
-          await resolveTenantChatProviderIfConfigured({ tenantId: T.anthropic, model: 'req-model' }),
-        ).toBeNull();
-      },
-    ),
-  );
-});
-
 // ---- a GRANT key mislabelled `tenant_byo` is the platform's money (0091 backfill) -------------
 //
 // ⛔ Measured in prod: raisemytickets' settings key is byte-identical to its $5 welcome-budget grant
 // (`tenant_llm_budgets.or_key_encrypted`), but 0091 labelled the row `tenant_byo`. Under
-// byo_required it would spend the grant; under platform_only it would lose it.
+// byo_required it would spend the grant.
 async function grantRow(opts: { reEncrypt?: boolean } = {}) {
   await db
     .insert(tenants)

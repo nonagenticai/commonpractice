@@ -77,10 +77,7 @@ const JARGON_ALLOWLIST = new Set<string>([
 	// The connector SQL/JSON source editors (/connectors, tenant_admin): the reader pasted JSON.
 	'error_sql_empty',
 	'error_sql_json_invalid',
-	'error_json_invalid',
-	// The plan editor's BYO-mode field (/admin/plans, super_admin only).
-	'error_byo_mode_required',
-	'error_byo_mode_fixed_by_plan'
+	'error_json_invalid'
 ]);
 
 /** Strings allowed past the word cap, each with its reason. Empty today. */
@@ -337,7 +334,7 @@ describe('copy style — the rules catch what they claim to', () => {
 		expect(apologies([['error_load_failed', 'לא הצלחנו לטעון את הנתונים.']], 'he')).toHaveLength(1);
 		expect(apologies([['x', 'Helaas, dat lukte niet.']], 'nl')).toHaveLength(1);
 		expect(formalDutch([['error_tenant_suspended', 'Neem contact op met uw beheerder.']])).toHaveLength(1);
-		expect(formalDutch([['llmset_byo_locked', 'dus u kunt hier geen sleutel toevoegen']])).toHaveLength(1);
+		expect(formalDutch([['llmset_apikey_hint', 'dus u kunt hier geen sleutel toevoegen']])).toHaveLength(1);
 		expect(jargon([['datasets_col_pii', 'PII']])).toHaveLength(1);
 		expect(jargon([['ontology_field_cardinality', 'Cardinality']])).toHaveLength(1);
 		expect(jargon([['connectors_subtitle', 'The host fetches and materializes the data']])).toHaveLength(1);

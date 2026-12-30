@@ -8,40 +8,22 @@
 // spend that is then billed as if the customer had paid it. The decision is a HARD REFUSE, never a
 // fallback.
 //
-// The posture lives in the licences service (`tenants.byo_mode`, per-app override), not in CP.
+// The posture is a pure function of the workspace's OWN plan in CP's database (`tenants.plan_code`,
+// services/plan-posture.ts): `local-llm` may use the platform's local models, every other plan brings
+// its own key. A NULL `plan_code` means the deployment default (`LICENSE_PLAN_CODE`), as everywhere
+// else. Nothing is cached, so a plan change governs the very next call.
 //
-// Semantics of an UNKNOWN posture, chosen deliberately:
-//   • issuance disabled (dev/CI, no licences service) → not enforced; CP cannot know a posture it
-//     has no service to ask, and those environments run on mock/local providers.
-//   • read fails, last known value exists → keep using it (stale beats fabricated).
-//   • read fails, nothing known → FAIL CLOSED (treat as byo_required). A licences outage may then
-//     refuse a keyless tenant's call; the alternative is the platform paying on every outage.
+//   • issuance disabled (dev/CI) → the posture is not enforced (`tenantByoMode` answers null), except
+//     that a workspace on the `byo` plan is still refused the platform's credential.
+//   • no such workspace → `byo_required`.
+//   • the plan cannot be read → the database error propagates; the call fails, it is never allowed.
 import { eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db, tenants } from '../db/client';
-import { BYO_PLAN } from './plan-posture';
+import { BYO_PLAN, planByoMode, type ByoMode } from './plan-posture';
 import { log } from '../host/logger';
 import { HttpError } from '../utils/http';
-import { licensesAdmin, LicensesAdminService, type ByoMode } from './licenses-admin';
 import { isPlatformLocalTarget, type LlmProviderKind } from '../ai/llm/provider-catalog';
-
-const TTL_MS = 60_000;
-
-type Resolver = (tenantId: string) => Promise<ByoMode>;
-
-const cache = new Map<string, { mode: ByoMode; fetchedAt: number }>();
-let _resolver: Resolver | undefined;
-let _now: () => number = Date.now;
-
-function resolver(): Resolver {
-  if (_resolver) return _resolver;
-  const client = licensesAdmin();
-  if (!(client instanceof LicensesAdminService)) {
-    // A test fake without a posture read: nothing to enforce against.
-    return async () => 'local_allowed';
-  }
-  return (tenantId) => client.getTenantByoMode(tenantId);
-}
 
 /**
  * The wire code for the refusal below.
@@ -160,84 +142,24 @@ export function assertPlatformLocalOnly(target: {
   throw new PlatformLocalOnlyError(target.tenantId ?? null, target.model);
 }
 
+/** The workspace's plan code (NULL → the deployment default), or null when there is no such workspace. */
+async function workspacePlan(tenantId: string): Promise<string | null> {
+  const [row] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, tenantId));
+  return row ? (row.plan ?? config.license.planCode) : null;
+}
+
+/** The workspace's posture, or null when it is not enforced (issuance off). Throws if unreadable. */
 export async function tenantByoMode(tenantId: string): Promise<ByoMode | null> {
   if (!config.license.issuanceEnabled) return null;
-  const hit = cache.get(tenantId);
-  if (hit && _now() - hit.fetchedAt < TTL_MS) return hit.mode;
-  try {
-    const mode = await resolver()(tenantId);
-    cache.set(tenantId, { mode, fetchedAt: _now() });
-    return mode;
-  } catch (err) {
-    const fallback: ByoMode = hit?.mode ?? 'byo_required';
-    log.warn('byo_posture_unresolved', {
-      tenantId,
-      using: fallback,
-      basis: hit ? 'last_known' : 'fail_closed',
-      err,
-    });
-    return fallback;
-  }
+  return planByoMode(await workspacePlan(tenantId));
 }
 
 /** Throws `TenantByoKeyRequiredError` when the tenant may not use a platform credential. */
 export async function assertPlatformCredentialAllowed(tenantId: string | null | undefined): Promise<void> {
   if (!tenantId) return;
-  // ⛔ THE PLAN FIRST, AND FROM CP'S OWN ROW. A `byo` tenant has NO platform path, whatever the
-  // licences posture read says — that read is skipped with issuance off and is cached for a minute,
-  // and a stale or missing `byo_required` must never let a byo workspace run on the platform's money.
-  if (await onByoPlan(tenantId)) throw new TenantByoKeyRequiredError(tenantId);
-  if ((await tenantByoMode(tenantId)) === 'byo_required') {
+  const plan = await workspacePlan(tenantId);
+  // ⛔ A `byo` workspace has NO platform path, with issuance on or off.
+  if (plan === BYO_PLAN || (config.license.issuanceEnabled && planByoMode(plan) === 'byo_required')) {
     throw new TenantByoKeyRequiredError(tenantId);
   }
-}
-
-async function onByoPlan(tenantId: string): Promise<boolean> {
-  const [row] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, tenantId));
-  return row?.plan === BYO_PLAN;
-}
-
-/**
- * May this tenant's OWN provider key (a `tenant_byo` row in `tenant_llm_settings`) be used at all?
- *
- * ⛔ `platform_only` (demo / trial) LOCKS the tenant to platform inference: bringing your own key is
- * switched OFF. The agent workers already enforce this (worker_management
- * `factory/llm_config_resolver.py`: "platform_only: BYO (external) is disabled BY POLICY, not
- * broken" — the stored row is ignored and the worker stays on platform routing). CP used to check
- * only `byo_required`, so inside CP a `platform_only` tenant's saved key was still decrypted and
- * sent — `platform_only` behaved exactly like `local_allowed`.
- *
- * Unknown posture (issuance off → `null`, or a failed read that fails closed to `byo_required`)
- * answers TRUE: refusing a tenant's own key never protects the platform's money, so there is no
- * reason to fail that direction closed.
- */
-export async function tenantOwnKeyAllowed(tenantId: string | null | undefined): Promise<boolean> {
-  if (!tenantId) return true;
-  return (await tenantByoMode(tenantId)) !== 'platform_only';
-}
-
-/**
- * The wire code a `platform_only` tenant gets when it tries to SAVE a key of its own
- * (routes/llm-settings.ts PUT). 403, not 402, for the same reason as `llm_byo_key_required`: the
- * workspace's licence is fine; its spend posture forbids the gesture.
- */
-export class TenantByoDisabledError extends HttpError {
-  constructor(readonly tenantId: string) {
-    // ⛔ A QUOTED LITERAL in the code slot, deliberately — see `TenantByoKeyRequiredError` above:
-    // the SPA's backend-contract scrape can only see a literal.
-    super(
-      403,
-      'llm_byo_disabled',
-      `tenant ${tenantId} is platform_only: bringing your own LLM provider key is switched off for ` +
-        `this workspace, so the key was not saved`,
-      { tenantId },
-    );
-    this.name = 'TenantByoDisabledError';
-  }
-}
-
-export function __setByoPostureForTests(opts: { resolver?: Resolver; now?: () => number } | undefined): void {
-  _resolver = opts?.resolver;
-  _now = opts?.now ?? Date.now;
-  cache.clear();
 }

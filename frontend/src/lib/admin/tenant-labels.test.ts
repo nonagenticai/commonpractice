@@ -11,15 +11,17 @@ vi.mock('$lib/paraglide/messages', async () => {
 	return mod;
 });
 
-import { BYO_MODES, byoModeHelp, isSystemTenantRow, SYSTEM_TENANT_ID } from './tenant-labels';
+import { BYO_MODE_HELP, BYO_MODE_LABEL, isSystemTenantRow, SYSTEM_TENANT_ID } from './tenant-labels';
+import { planByoMode } from './billing-terms';
 
-describe('byoModeHelp', () => {
-	it('every posture the backend accepts has its OWN explanation', () => {
-		// Mirrors backend routes/admin.ts `z.enum(['byo_required', 'local_allowed', 'platform_only'])`.
-		expect([...BYO_MODES].sort()).toEqual(['byo_required', 'local_allowed', 'platform_only']);
-		const texts = BYO_MODES.map((m) => byoModeHelp(m));
-		expect(new Set(texts).size, 'two postures share one explanation').toBe(BYO_MODES.length);
-		expect(texts).not.toContain(byoModeHelp(''));
+describe('the LLM-access copy', () => {
+	it('every posture a plan can give has its OWN label and explanation', () => {
+		// The two values of backend services/plan-posture.ts `ByoMode`.
+		const modes = [planByoMode('byo'), planByoMode('local-llm')];
+		expect(Object.keys(BYO_MODE_LABEL).sort()).toEqual([...modes].sort());
+		expect(Object.keys(BYO_MODE_HELP).sort()).toEqual([...modes].sort());
+		expect(new Set(modes.map((mode) => BYO_MODE_HELP[mode]())).size, 'two postures share one explanation').toBe(2);
+		expect(new Set(modes.map((mode) => BYO_MODE_LABEL[mode]())).size, 'two postures share one label').toBe(2);
 	});
 });
 
@@ -40,22 +42,17 @@ describe('the expiry help says what the editor SENDS', () => {
 	});
 });
 
-describe('the platform_only help matches what CP now enforces', () => {
-	// backend ai/llm/select.ts ignores a `tenant_byo` row under platform_only and
-	// routes/llm-settings.ts refuses to store one (403 llm_byo_disabled). The caveat that CP
-	// "currently treats it like Platform LLM allowed" is therefore false and must not come back.
-	it('no "treats it like Platform LLM allowed" caveat, in any locale', async () => {
+describe('the retired "platform only" posture', () => {
+	// No plan yields it, so no catalog may still offer or explain it.
+	it('has no copy left, in any locale', async () => {
 		const { readFileSync, readdirSync } = await import('node:fs');
 		const { resolve } = await import('node:path');
 		const dir = resolve(process.cwd(), 'messages');
 		const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
 		expect(files.length).toBe(8);
-		const en = JSON.parse(readFileSync(resolve(dir, 'en.json'), 'utf8')) as Record<string, string>;
-		expect(en.admin_tenants_byo_help_platform_only).toMatch(/a key saved earlier is ignored/);
 		for (const f of files) {
 			const cat = JSON.parse(readFileSync(resolve(dir, f), 'utf8')) as Record<string, string>;
-			// Every locale's old caveat quoted the local_allowed LABEL; the new text never does.
-			expect(cat.admin_tenants_byo_help_platform_only, f).not.toContain(cat.admin_tenants_byo_local_allowed!);
+			expect(Object.keys(cat).filter((k) => /byo.*platform_only|byo_locked|byo_disabled/.test(k)), f).toEqual([]);
 		}
 	});
 });

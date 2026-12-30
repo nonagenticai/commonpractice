@@ -23,7 +23,6 @@ const TERM: Record<(typeof LOCALES)[number], RegExp> = {
 const KEYS = [
 	'admin_tenants_byo_help_byo_required',
 	'admin_tenants_byo_help_local_allowed',
-	'admin_tenants_byo_help_platform_only',
 	'policy_desc_models_work_tiers'
 ];
 

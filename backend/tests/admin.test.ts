@@ -232,7 +232,7 @@ test('created tenant is licensed at birth and passes Gate 2 (was: 402 on every s
   const { client, calls } = makeLicensesAdmin();
   __setLicensesAdminForTests(client);
   try {
-    const created = await call('POST', '/api/tenants', { name: 'Acme Corp', byoMode: 'local_allowed' });
+    const created = await call('POST', '/api/tenants', { name: 'Acme Corp' });
     expect(created.status).toBe(201);
     const { tenant } = (await created.json()) as { tenant: { id: string; slug: string } };
 
@@ -319,7 +319,7 @@ test('createTenant: a NON-HttpError escaping issuance is a 502 licences_unavaila
   };
   __setLicensesAdminForTests(exploding);
   try {
-    const res = await call('POST', '/api/tenants', { name: 'Raw Throw Org', byoMode: 'local_allowed' });
+    const res = await call('POST', '/api/tenants', { name: 'Raw Throw Org' });
     expect(res.status).toBe(502);
     const body = (await res.json()) as { error?: string; message?: string };
     expect(body.error).toBe('licences_unavailable');
@@ -351,7 +351,7 @@ test('createTenant: a real upstream 4xx (slug collision) is NOT retried — as50
   };
   __setLicensesAdminForTests(slugCollision);
   try {
-    const res = await call('POST', '/api/tenants', { name: 'Conflict Org', byoMode: 'local_allowed' });
+    const res = await call('POST', '/api/tenants', { name: 'Conflict Org' });
     expect(res.status).toBe(502); // response contract unchanged — still a flat 502
     expect(registerAttempts).toBe(1); // exactly ONE attempt: not retried
     expect(((await res.json()) as { error?: string }).error).toBe('licences_unavailable');
@@ -381,7 +381,7 @@ test('createTenant: a real upstream 5xx blip IS retried through as502', async ()
   };
   __setLicensesAdminForTests(blip);
   try {
-    const res = await call('POST', '/api/tenants', { name: 'Blip Org', byoMode: 'local_allowed' });
+    const res = await call('POST', '/api/tenants', { name: 'Blip Org' });
     expect(res.status).toBe(201); // recovered by the 3rd attempt
     expect(attempts).toBe(3);
     const [t] = await db.select().from(tenants).where(eq(tenants.slug, 'blip-org'));
@@ -480,7 +480,7 @@ test('the all-tenants list flags an UNLICENSED tenant — the 402 trap is now vi
 });
 
 test('super_admin creates an EMPTY tenant; it appears in GET /api/admin/tenants', async () => {
-  const created = await call('POST', '/api/tenants', { name: 'Acme Corp', byoMode: 'local_allowed' });
+  const created = await call('POST', '/api/tenants', { name: 'Acme Corp' });
   expect(created.status).toBe(201);
   const { tenant } = (await created.json()) as { tenant: { id: string; slug: string } };
   expect(tenant.id).toBeTruthy();
@@ -519,7 +519,7 @@ test('GET /api/tenant returns the caller\'s own tenant (from the claim)', async 
 });
 
 test('MCP API key: issue → external Bearer authenticates → revoke → 401', async () => {
-  const created = await call('POST', '/api/tenants', { name: 'Acme Corp', byoMode: 'local_allowed' });
+  const created = await call('POST', '/api/tenants', { name: 'Acme Corp' });
   const { tenant } = (await created.json()) as { tenant: { id: string } };
 
   const issued = await call('POST', `/api/tenants/${tenant.id}/mcp-keys`, { name: 'ext-client' });

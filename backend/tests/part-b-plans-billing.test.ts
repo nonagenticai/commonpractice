@@ -3,7 +3,7 @@
 //
 // Every test here fails on the code before this change:
 //   • create writes the billing terms exactly ONCE, and a replay writes nothing;
-//   • the plan FIXES the BYO posture (local-llm → local_allowed, byo → byo_required);
+//   • the plan alone decides the LLM posture (local-llm → local_allowed, anything else → byo_required);
 //   • a local-llm create provisions + smoke-tests + stores the tenant's router token;
 //   • the welcome-budget grant route is gone and the budget read no longer comes from it;
 //   • (offboarding no longer touches OpenRouter: the grant-key path is deleted);
@@ -26,6 +26,7 @@ import {
   type TenantTerms,
 } from '../src/services/billing-admin';
 import { writeTenantTerms } from '../src/services/tenant-terms';
+import { assertPlatformCredentialAllowed, TenantByoKeyRequiredError } from '../src/services/byo-posture';
 import {
   __setInferenceLicencesForTests,
   __setInferenceFetchForTests,
@@ -78,18 +79,16 @@ const plan = (code: string, revoked = false): LicencesPlan => ({
 /** A licences fake recording every call; `mutations` lists every WRITE method invoked. */
 function makeLicences(
   plans: LicencesPlan[] = [plan('standard'), plan('local-llm'), plan('byo')],
-  opts: { revokeFails?: boolean; byoFails?: boolean } = {},
+  opts: { revokeFails?: boolean; mintFails?: boolean } = {},
 ) {
   const calls = {
     revoked: [] as string[],
     tokensRevoked: [] as string[],
-    byo: [] as Array<{ tenantId: string; mode: string }>,
     minted: [] as Array<{ subject: string; tenantId: string; terms: LicenceTerms | undefined }>,
     mutations: [] as string[],
   };
   let n = 0;
-  const postures = new Map<string, string>();
-  const client: LicensesAdminClient & { getTenantByoMode(id: string): Promise<string> } = {
+  const client: LicensesAdminClient = {
     async getTenant() {
       return null;
     },
@@ -98,16 +97,6 @@ function makeLicences(
     },
     async archiveTenant() {
       calls.mutations.push('archiveTenant');
-    },
-    async setTenantByoMode(tenantId, mode) {
-      calls.mutations.push('setTenantByoMode');
-      if (opts.byoFails) throw new Error('licences down (byo)');
-      calls.byo.push({ tenantId, mode });
-      postures.set(tenantId, mode);
-    },
-    // The live posture read (`readTenantByoMode`): what was last set, else licences' default.
-    async getTenantByoMode(tenantId: string) {
-      return postures.get(tenantId) ?? 'local_allowed';
     },
     async listPlans() {
       return plans;
@@ -122,6 +111,7 @@ function makeLicences(
     },
     async createLicense(subject, tenantId, terms) {
       calls.mutations.push('createLicense');
+      if (opts.mintFails) throw new Error('licences down (mint)');
       calls.minted.push({ subject, tenantId, terms });
       n++;
       return { licenseId: `00000000-0000-4000-8000-0000b0b0c${String(n).padStart(3, '0')}`, subjectId: '11111111-1111-4111-8111-0000b0b00001' };
@@ -252,21 +242,86 @@ test('create writes the billing terms EXACTLY ONCE, and a replay of the same ter
   }
 }, 30_000);
 
-test('the plan FIXES the BYO posture: byo → byo_required (no byoMode needed); a contradiction is 422', async () => {
+/** The posture the platform screen is told (GET /api/tenants/:id/licence). */
+async function reportedPosture(id: string): Promise<string> {
+  const res = await call('GET', `/api/tenants/${id}/licence`);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { byoMode: string }).byoMode;
+}
+
+test.each([
+  ['byo', 'byo_required'],
+  ['standard', 'byo_required'],
+  ['local-llm', 'local_allowed'],
+])('the plan alone decides the posture: %s → %s', async (planCode, posture) => {
+  __setLicensesAdminForTests(makeLicences().client);
+  __setInferenceLicencesForTests(makeLicences().client);
+  __setInferenceFetchForTests(enforcingRouter);
+  try {
+    const ok = await call('POST', '/api/tenants', { name: 'PB Posture', planCode });
+    expect(ok.status).toBe(201);
+    const { tenant } = (await ok.json()) as { tenant: { id: string } };
+    expect(await reportedPosture(tenant.id)).toBe(posture);
+  } finally {
+    __setLicensesAdminForTests(undefined);
+    __setInferenceLicencesForTests(undefined);
+    __setInferenceFetchForTests(undefined);
+  }
+}, 30_000);
+
+test('⛔ nobody can SET a posture: a create or a PATCH carrying byoMode is a 422 and changes nothing', async () => {
   const licences = makeLicences();
   __setLicensesAdminForTests(licences.client);
   try {
-    const ok = await call('POST', '/api/tenants', { name: 'PB Byo', planCode: 'byo' });
-    expect(ok.status).toBe(201);
-    const { tenant } = (await ok.json()) as { tenant: { id: string } };
-    expect(licences.calls.byo).toEqual([{ tenantId: tenant.id, mode: 'byo_required' }]);
-
-    const bad = await call('POST', '/api/tenants', { name: 'PB Bad', planCode: 'byo', byoMode: 'local_allowed' });
-    expect(bad.status).toBe(422);
-    expect(((await bad.json()) as { error: string }).error).toBe('byo_mode_fixed_by_plan');
+    // Refused even when it AGREES with the plan: it is an unknown field, not a checked one.
+    for (const byoMode of ['byo_required', 'local_allowed']) {
+      const bad = await call('POST', '/api/tenants', { name: 'PB Bad', planCode: 'byo', byoMode });
+      expect(bad.status).toBe(422);
+    }
+    expect(licences.calls.mutations).toEqual([]);
     expect(await db.select().from(tenants).where(eq(tenants.slug, 'pb-bad'))).toEqual([]);
+
+    const ok = await call('POST', '/api/tenants', { name: 'PB Set', planCode: 'byo' });
+    const { tenant } = (await ok.json()) as { tenant: { id: string } };
+    const before = [...licences.calls.mutations];
+    const patched = await call('PATCH', `/api/tenants/${tenant.id}`, { name: 'PB Set 2', byoMode: 'local_allowed' });
+    expect(patched.status).toBe(422);
+    const [row] = await db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenant.id));
+    expect(row!.name).toBe('PB Set');
+    expect(licences.calls.mutations).toEqual(before);
+    expect(await reportedPosture(tenant.id)).toBe('byo_required');
   } finally {
     __setLicensesAdminForTests(undefined);
+  }
+}, 30_000);
+
+test('PATCH local-llm → byo succeeds, revokes the inference licence, and reports byo_required at once', async () => {
+  __setLicensesAdminForTests(makeLicences().client);
+  const ir = makeLicences();
+  __setInferenceLicencesForTests(ir.client);
+  __setInferenceFetchForTests(enforcingRouter);
+  try {
+    const created = await call('POST', '/api/tenants', { name: 'PB Move', planCode: 'local-llm' });
+    expect(created.status).toBe(201);
+    const { tenant } = (await created.json()) as { tenant: { id: string } };
+    expect(await reportedPosture(tenant.id)).toBe('local_allowed');
+    await assertPlatformCredentialAllowed(tenant.id); // the platform's local model is allowed
+
+    const res = await call('PATCH', `/api/tenants/${tenant.id}`, { planCode: 'byo' });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { inferenceRevokeError: string | null }).inferenceRevokeError).toBeNull();
+    expect(ir.calls.revoked).toEqual(['00000000-0000-4000-8000-0000b0b0c001']);
+    const [row] = await db
+      .select({ plan: tenants.plan_code, enc: tenants.inference_token_encrypted })
+      .from(tenants)
+      .where(eq(tenants.id, tenant.id));
+    expect(row).toEqual({ plan: 'byo', enc: null });
+    expect(await reportedPosture(tenant.id)).toBe('byo_required');
+    await expect(assertPlatformCredentialAllowed(tenant.id)).rejects.toBeInstanceOf(TenantByoKeyRequiredError);
+  } finally {
+    __setLicensesAdminForTests(undefined);
+    __setInferenceLicencesForTests(undefined);
+    __setInferenceFetchForTests(undefined);
   }
 }, 30_000);
 
@@ -287,7 +342,7 @@ test('a local-llm create provisions the tenant’s OWN inference-router licence,
     expect(res.status).toBe(201);
     const body = (await res.json()) as { tenant: { id: string }; inferenceError?: string };
     expect(body.inferenceError).toBeUndefined();
-    expect(licences.calls.byo).toEqual([{ tenantId: body.tenant.id, mode: 'local_allowed' }]);
+    expect(await reportedPosture(body.tenant.id)).toBe('local_allowed');
     // The IR licence: the tenant's synthetic holder, on the inference-router client.
     expect(ir.calls.minted).toEqual([
       { subject: `cp-tenant:${body.tenant.id}:a`, tenantId: body.tenant.id, terms: { planCode: 'standard' } },
@@ -456,7 +511,7 @@ async function seedPlanTenant(id: string, slug: string) {
   await db.insert(tenants).values({ id, name: slug, slug, plan_code: 'standard' });
 }
 
-test('apply: a SMOKE failure skips that tenant’s plan change and posture, and the plans are NOT retired', async () => {
+test('apply: a SMOKE failure skips that tenant’s plan change, and the plans are NOT retired', async () => {
   await seedPlanTenant(T_LOCAL, 'pb-apply-local');
   const licences = makeLicences([STANDARD, plan('local-llm'), plan('byo')]);
   __setLicensesAdminForTests(licences.client);
@@ -466,18 +521,15 @@ test('apply: a SMOKE failure skips that tenant’s plan change and posture, and 
     const steps: MigrationStep[] = [
       { kind: 'provision_inference', tenantId: T_LOCAL, name: 'pb-apply-local' },
       { kind: 'change_plan', tenantId: T_LOCAL, name: 'pb-apply-local', from: 'standard', to: 'local-llm' },
-      { kind: 'set_posture', tenantId: T_LOCAL, name: 'pb-apply-local', from: 'byo_required', to: 'local_allowed' },
       { kind: 'retire_plan', code: 'standard', planId: STANDARD.id },
     ];
     const results = await applyTenantMigration(steps, 'test');
     expect(results.map((r) => [r.step.kind, r.ok])).toEqual([
       ['provision_inference', false],
       ['change_plan', false],
-      ['set_posture', false],
       ['retire_plan', false],
     ]);
     expect(licences.calls.mutations).not.toContain('updatePlan');
-    expect(licences.calls.mutations).not.toContain('setTenantByoMode');
     const [row] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, T_LOCAL));
     expect(row!.plan).toBe('standard'); // never moved onto local-llm without a credential
   } finally {
@@ -487,46 +539,36 @@ test('apply: a SMOKE failure skips that tenant’s plan change and posture, and 
   }
 }, 30_000);
 
-test('apply: a POSTURE failure is a failed tenant — no retire — and a RE-RUN plans the posture again, then retires', async () => {
+test('apply: a failed PLAN CHANGE is a failed tenant — no retire — and a RE-RUN plans it again, then retires', async () => {
   await seedPlanTenant(T_BYO, 'pb-apply-byo');
-  const opts = { byoFails: true };
+  // Licensed, so the plan change has to mint.
+  await db.update(tenants).set({ license_token_encrypted: encryptSecret('tok-old') }).where(eq(tenants.id, T_BYO));
+  const opts = { mintFails: true };
   const licences = makeLicences([STANDARD, plan('local-llm'), plan('byo')], opts);
   __setLicensesAdminForTests(licences.client);
   const lic2 = config.license as { planCode: string };
   const defaultWas = lic2.planCode;
   lic2.planCode = 'byo'; // the configured default must not be the plan being retired (item 5)
+  const change: MigrationStep = { kind: 'change_plan', tenantId: T_BYO, name: 'pb-apply-byo', from: 'standard', to: 'byo' };
+  const retire: MigrationStep = { kind: 'retire_plan', code: 'standard', planId: STANDARD.id };
+  const planned = async () =>
+    (await planTenantMigration()).filter((st) => 'tenantId' in st && st.tenantId === T_BYO);
   try {
-    const first = await applyTenantMigration(
-      [
-        { kind: 'change_plan', tenantId: T_BYO, name: 'pb-apply-byo', from: 'standard', to: 'byo' },
-        { kind: 'set_posture', tenantId: T_BYO, name: 'pb-apply-byo', from: 'local_allowed', to: 'byo_required' },
-        { kind: 'retire_plan', code: 'standard', planId: STANDARD.id },
-      ],
-      'test',
-    );
+    const first = await applyTenantMigration([change, retire], 'test');
     expect(first.map((r) => [r.step.kind, r.ok])).toEqual([
-      ['change_plan', true],
-      ['set_posture', false],
+      ['change_plan', false],
       ['retire_plan', false],
     ]);
     expect(licences.calls.mutations).not.toContain('updatePlan');
+    expect(await planned()).toEqual([change]);
 
-    // ⛔ THE RE-RUN. The plan already says `byo` (from == to), but the posture never landed: the
-    // planner must still plan it, from the LIVE posture — not plan nothing and retire `standard`.
-    const replanned = (await planTenantMigration()).filter((st) => 'tenantId' in st && st.tenantId === T_BYO);
-    expect(replanned).toEqual([
-      { kind: 'set_posture', tenantId: T_BYO, name: 'pb-apply-byo', from: 'local_allowed', to: 'byo_required' },
-    ]);
-
-    // Licences recovers: the posture lands and only now is `standard` retired.
-    opts.byoFails = false;
-    const second = await applyTenantMigration(
-      [...replanned, { kind: 'retire_plan', code: 'standard', planId: STANDARD.id }],
-      'test',
-    );
+    // Licences recovers: the plan lands, its posture with it, and only now is `standard` retired.
+    opts.mintFails = false;
+    const second = await applyTenantMigration([change, retire], 'test');
     expect(second.every((r) => r.ok)).toBe(true);
-    expect(licences.calls.byo).toEqual([{ tenantId: T_BYO, mode: 'byo_required' }]);
+    expect(await reportedPosture(T_BYO)).toBe('byo_required');
     expect(licences.calls.mutations.filter((m) => m === 'updatePlan')).toHaveLength(1);
+    expect(await planned()).toEqual([]); // the plan is the whole state: nothing is left to do
   } finally {
     lic2.planCode = defaultWas;
     __setLicensesAdminForTests(undefined);
@@ -556,20 +598,21 @@ test('the planner REFUSES to retire the configured default plan, and says what t
   }
 }, 30_000);
 
-test('createTenant REFUSES a retired default plan (422 plan_retired) — no tenant lands on it', async () => {
-  const licences = makeLicences([plan('standard', true), plan('byo')]);
-  __setLicensesAdminForTests(licences.client);
-  const lic2 = config.license as { planCode: string };
-  const defaultWas = lic2.planCode;
-  lic2.planCode = 'standard';
+test('a create with no plan chosen is REFUSED when the new-workspace plan is retired or missing — no tenant lands on it', async () => {
   try {
-    const res = await call('POST', '/api/tenants', { name: 'PB Default', byoMode: 'local_allowed' });
-    expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toBe('plan_retired');
-    expect(licences.calls.mutations).toEqual([]);
-    expect(await db.select().from(tenants).where(eq(tenants.slug, 'pb-default'))).toEqual([]);
+    for (const [plans, code] of [
+      [[plan('standard'), plan('byo', true)], 'plan_retired'],
+      [[plan('standard')], 'plan_unknown'],
+    ] as const) {
+      const licences = makeLicences([...plans]);
+      __setLicensesAdminForTests(licences.client);
+      const res = await call('POST', '/api/tenants', { name: 'PB Default' });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { error: string }).error).toBe(code);
+      expect(licences.calls.mutations).toEqual([]);
+      expect(await db.select().from(tenants).where(eq(tenants.slug, 'pb-default'))).toEqual([]);
+    }
   } finally {
-    lic2.planCode = defaultWas;
     __setLicensesAdminForTests(undefined);
   }
 }, 30_000);
@@ -730,12 +773,10 @@ test('rate card: the standard rate card is served to the terms forms (super_admi
   }
 }, 30_000);
 
-// ---- early access: a new workspace defaults to the platform's local model ---------------------------
+// ---- a new workspace brings its own provider key -------------------------------------------------
 //
-// Before: POST /api/tenants with no plan fell back to LICENSE_PLAN_CODE, which prod sets to `byo` →
-// `byo_required`, so a new organisation had NO LLM until it brought its own key. Now the create route
-// defaults to NEW_TENANT_PLAN (local-llm). The deployment default stays the fallback for EXISTING
-// NULL rows, so the change cannot silently re-plan a tenant that already exists.
+// POST /api/tenants with no plan is on NEW_TENANT_PLAN (byo), written to the row. The deployment
+// default stays the fallback for EXISTING NULL rows, so neither can re-plan an existing tenant.
 
 const T_OLD_BYO = '00000000-0000-4000-8000-0000b0b0ea01'; // plan_code 'byo', explicit
 const T_OLD_NULL = '00000000-0000-4000-8000-0000b0b0ea02'; // plan_code NULL → reads as LICENSE_PLAN_CODE
@@ -746,7 +787,7 @@ const enforcingRouter = async (_url: string, init?: RequestInit) => {
   return new Response('{}', { status: (h.authorization ?? '').startsWith('Bearer tok-') ? 200 : 401 });
 };
 
-test('early access: a workspace created with NO plan chosen gets local-llm (even with LICENSE_PLAN_CODE=byo)', async () => {
+test('early access: a workspace created with NO plan chosen is byo (even with LICENSE_PLAN_CODE=local-llm)', async () => {
   const licences = makeLicences();
   const ir = makeLicences();
   __setLicensesAdminForTests(licences.client);
@@ -754,7 +795,7 @@ test('early access: a workspace created with NO plan chosen gets local-llm (even
   __setInferenceFetchForTests(enforcingRouter);
   const lic2 = config.license as { planCode: string };
   const defaultWas = lic2.planCode;
-  lic2.planCode = 'byo'; // prod's deployment default
+  lic2.planCode = 'local-llm';
   try {
     const res = await call('POST', '/api/tenants', { name: 'PB Early Access' });
     expect(res.status).toBe(201);
@@ -765,18 +806,23 @@ test('early access: a workspace created with NO plan chosen gets local-llm (even
       .from(tenants)
       .where(eq(tenants.id, body.tenant.id));
     // Written to the row, not left NULL (a NULL would follow LICENSE_PLAN_CODE later).
-    expect(row!.plan).toBe('local-llm');
-    expect(licences.calls.byo).toEqual([{ tenantId: body.tenant.id, mode: 'local_allowed' }]);
-    // …and it got its own inference-router credential, so its LLM calls work on day one.
-    expect(ir.calls.minted.map((c) => c.subject)).toEqual([`cp-tenant:${body.tenant.id}:a`]);
-    expect(tryDecryptSecret(row!.enc)).toMatch(/^tok-/);
+    expect(row!.plan).toBe('byo');
+    expect(await reportedPosture(body.tenant.id)).toBe('byo_required');
+    // …and no inference-router credential.
+    expect(ir.calls.minted).toEqual([]);
+    expect(row!.enc).toBeNull();
 
-    // An explicit choice still wins.
-    const byo = await call('POST', '/api/tenants', { name: 'PB Early Byo', planCode: 'byo' });
-    expect(byo.status).toBe(201);
-    const byoId = ((await byo.json()) as { tenant: { id: string } }).tenant.id;
-    const [byoRow] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, byoId));
-    expect(byoRow!.plan).toBe('byo');
+    // A super_admin can still give a workspace the platform's local model, by naming the plan.
+    const local = await call('POST', '/api/tenants', { name: 'PB Early Local', planCode: 'local-llm' });
+    expect(local.status).toBe(201);
+    const localId = ((await local.json()) as { tenant: { id: string } }).tenant.id;
+    const [localRow] = await db
+      .select({ plan: tenants.plan_code, enc: tenants.inference_token_encrypted })
+      .from(tenants)
+      .where(eq(tenants.id, localId));
+    expect(localRow!.plan).toBe('local-llm');
+    expect(ir.calls.minted.map((c) => c.subject)).toEqual([`cp-tenant:${localId}:a`]);
+    expect(tryDecryptSecret(localRow!.enc)).toMatch(/^tok-/);
   } finally {
     lic2.planCode = defaultWas;
     __setLicensesAdminForTests(undefined);
@@ -815,9 +861,9 @@ test('early access: EXISTING byo tenants are unchanged — explicit byo and NULL
       const list = (await res.json()) as { tenants: Array<{ id: string; planCode: string }> };
       expect(list.tenants.map((t) => [t.id, t.planCode])).toEqual([[id, 'byo']]);
     }
-    // No licences posture write and no IR licence for either existing tenant.
+    // No licence of any kind for either existing tenant.
     const old = (c: { tenantId: string }) => c.tenantId === T_OLD_BYO || c.tenantId === T_OLD_NULL;
-    expect(licences.calls.byo.filter(old)).toEqual([]);
+    expect(licences.calls.minted.filter(old)).toEqual([]);
     expect(ir.calls.minted.filter(old)).toEqual([]);
   } finally {
     lic2.planCode = defaultWas;

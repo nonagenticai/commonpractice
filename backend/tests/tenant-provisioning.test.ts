@@ -149,7 +149,7 @@ afterAll(async () => {
 }, 30_000);
 
 async function create(name: string, extra: Record<string, unknown> = {}) {
-  const res = await call('POST', '/api/tenants', { name, byoMode: 'byo_required', terms: TERMS, ...extra });
+  const res = await call('POST', '/api/tenants', { name, terms: TERMS, ...extra });
   expect(res.status).toBe(201);
   return (await res.json()) as {
     tenant: { id: string };

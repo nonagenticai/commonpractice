@@ -10,7 +10,7 @@
 //
 // Order:
 //   1. a fresh CP id
-//   2. claim ONE name free in BOTH CP (slug) and licences, register it + BYO posture — failure →
+//   2. claim ONE name free in BOTH CP (slug) and licences, and register it — failure →
 //      nothing in CP. A super_admin create gets exactly `slugify(name)` or a 409; a self-signup
 //      approval (`autoSuffixName`) walks `<name>-2`, `<name>-3`, … to a bound.
 //   3. insert the CP row (`central_link` 'registered', `licences_name`, plan + expiry)
@@ -37,7 +37,6 @@ import {
   LicencesNameConflictError,
   LicencesTenantOwnedByOtherAppError,
   LicensesAdminError,
-  type ByoMode,
   type LicensesAdminClient,
   type LicencesPlan,
 } from './licenses-admin';
@@ -67,13 +66,11 @@ export interface CreateTenantInput {
    *  identity so Keycloak does not stop the invitee at its VERIFY_PROFILE form. */
   firstAdminFirstName?: string;
   firstAdminLastName?: string;
-  /** Required unless the plan fixes the posture (`local-llm` / `byo`, services/plan-posture.ts). */
-  byoMode?: ByoMode;
   /** Billing terms stated at create (platform fee, seat fee, markup %). Omitted = none written. */
   terms?: TenantTerms;
   maxMembers?: number | null;
-  /** The licences plan code (of THIS app). Omitted → `config.license.planCode`. */
-  planCode?: string;
+  /** The licences plan code (of THIS app). It also decides the LLM posture (services/plan-posture.ts). */
+  planCode: string;
   /** Licence start; omitted/null = from the mint. */
   startsAt?: Date | null;
   /** Licence expiry; omitted/null = perpetual. */
@@ -126,25 +123,6 @@ export interface CreateTenantResult {
   licenceBundles?: BundleResult[];
   /** Set when at least one bundle failed; the tenant stands, the bundles are retried from its page. */
   licenceBundlesError?: string;
-}
-
-/**
- * The BYO posture a tenant gets: the one its plan FIXES, or the one the super_admin chose. A choice
- * that contradicts the plan is refused rather than silently overridden (422 `byo_mode_fixed_by_plan`).
- */
-export function resolveByoForPlan(planCode: string, requested: ByoMode | undefined): ByoMode {
-  const fixed = planByoMode(planCode);
-  if (fixed) {
-    if (requested && requested !== fixed) {
-      throw unprocessable(
-        'byo_mode_fixed_by_plan',
-        `Plan '${planCode}' fixes the BYO posture to '${fixed}'.`,
-      );
-    }
-    return fixed;
-  }
-  if (!requested) throw unprocessable('byo_mode_required', 'Choose a BYO posture for this plan.');
-  return requested;
 }
 
 /** Is `slug` already a CP tenant's slug? */
@@ -271,27 +249,6 @@ export async function registerOwnLicencesTenant(
 }
 
 /**
- * The tenant's BYO posture as the licences registry holds it — best effort, `null` = unknown. Read
- * straight from the registry (`getTenantByoMode`), NOT via byo-posture.ts's cached resolver: that one
- * is issuance-gated and fails CLOSED to `byo_required`, so on an outage it would show the operator a
- * posture the tenant does not have. The method is not on the client interface (only
- * `LicensesAdminService` has it), hence the duck-typed probe.
- */
-export async function readTenantByoMode(tenantId: string): Promise<ByoMode | null> {
-  if (!licencesAdminConfigured()) return null;
-  const client = licensesAdmin() as LicensesAdminClient & {
-    getTenantByoMode?: (id: string) => Promise<ByoMode>;
-  };
-  if (typeof client.getTenantByoMode !== 'function') return null;
-  try {
-    return await client.getTenantByoMode(tenantId);
-  } catch (err) {
-    log.warn('tenant_byo_mode_unknown', { component: 'tenant-service', tenantId, err });
-    return null;
-  }
-}
-
-/**
  * A plan code a super_admin may put a tenant on: it exists for THIS app and is not retired. Only
  * checked when a licences service is configured (dev/CI have none, and there nothing is minted).
  * 422 `plan_unknown` / `plan_retired`; a licences outage is a 502.
@@ -310,28 +267,6 @@ export async function assertPlanAssignable(planCode: string): Promise<LicencesPl
     throw unprocessable('plan_retired', `Plan '${planCode}' is retired and cannot be assigned.`);
   }
   return plan;
-}
-
-/** 422 `plan_retired` when the deployment default plan has been retired in the catalogue. */
-async function assertDefaultPlanNotRetired(planCode: string): Promise<void> {
-  if (!licencesAdminConfigured()) return;
-  const client = licensesAdmin();
-  // A client with no catalogue read (a test fake predating it) cannot know; the mint still fails
-  // loudly on an unknown plan. The real LicensesAdminService implements it.
-  if (typeof client.listPlans !== 'function') return;
-  let plans: LicencesPlan[];
-  try {
-    plans = await adminMethod(client, 'listPlans')({ includeRevoked: true });
-  } catch (err) {
-    throw licencesUnavailable(err, 'reading the plan catalogue failed');
-  }
-  if (plans.find((p) => p.code === planCode)?.revoked) {
-    throw unprocessable(
-      'plan_retired',
-      `The deployment's default plan '${planCode}' (LICENSE_PLAN_CODE) is retired — choose a plan ` +
-        `explicitly, and change LICENSE_PLAN_CODE to a live plan.`,
-    );
-  }
 }
 
 // ---- licence (step 4), with the retry policy that used to live in routes/admin.ts ----
@@ -379,8 +314,8 @@ export function voidedLicencesName(name: string, tenantId: string): string {
 }
 
 /**
- * COMPENSATION for a create that failed AFTER `registerOwnLicencesTenant` (posture write, CP insert,
- * licence mint): rename the licences tenant THIS call registered out of the way and archive it.
+ * COMPENSATION for a create that failed AFTER `registerOwnLicencesTenant` (CP insert, licence mint):
+ * rename the licences tenant THIS call registered out of the way and archive it.
  *
  * ⛔ WITHOUT IT A NAME BURNS. The registered tenant would keep the name, so every retry of the
  * create would be refused with `licences_name_unavailable` (CP already holds that name). Licences
@@ -415,38 +350,25 @@ async function voidRegistration(tenantId: string, name: string, reqId?: string):
 export async function createTenant(input: CreateTenantInput): Promise<CreateTenantResult> {
   const central = licencesAdminConfigured();
   const base = slugify(input.name) || 't';
-  const planCode = input.planCode ?? config.license.planCode;
+  const planCode = input.planCode;
   if (input.startsAt && input.expiresAt && input.expiresAt <= input.startsAt) {
     throw unprocessable('licence_window_invalid', 'The expiry must be after the start.');
   }
-  // An explicitly chosen plan must exist and be live. The deployment default (`LICENSE_PLAN_CODE`)
-  // is no longer trusted blindly: once Part B retires `standard`, a default still pointing at it
-  // would land every new tenant on a retired plan. A RETIRED default is refused (422 plan_retired);
-  // an unknown one is left to the mint, which fails loudly on its own.
-  if (input.planCode) await assertPlanAssignable(input.planCode);
-  else await assertDefaultPlanNotRetired(planCode);
-  const byoMode = resolveByoForPlan(planCode, input.byoMode);
+  await assertPlanAssignable(planCode);
 
   // (1) CP id. Dev/CI/tests configure no licences service: every central step is skipped and the
   // tenant is born with `central_link` NULL (the repair sweep registers it later, under its slug).
   const id = Bun.randomUUIDv7();
   const suffixAttempts = input.autoSuffixName?.maxAttempts ?? 1;
 
-  // (2) ONE name for both sides + central registration + posture, BEFORE any CP write. `id` was
+  // (2) ONE name for both sides + central registration, BEFORE any CP write. `id` was
   // minted a line above, so a successful registration below is always THIS call's — which is what
   // licenses the compensation.
   let slug: string;
   let licencesName: string | null = null;
   if (central) {
-    const client = licensesAdmin();
-    licencesName = await claimCentralName(client, id, base, suffixAttempts);
+    licencesName = await claimCentralName(licensesAdmin(), id, base, suffixAttempts);
     slug = licencesName;
-    try {
-      await adminMethod(client, 'setTenantByoMode')(id, byoMode);
-    } catch (err) {
-      await voidRegistration(id, licencesName, input.reqId);
-      throw licencesUnavailable(err, `setting the BYO posture of '${licencesName}' (${id}) failed`);
-    }
   } else {
     slug = input.autoSuffixName ? await firstFreeSlug(base, suffixAttempts) : await uniqueSlug(base);
   }
@@ -617,8 +539,7 @@ export async function createTenant(input: CreateTenantInput): Promise<CreateTena
       planCode,
       startsAt: input.startsAt?.toISOString() ?? null,
       expiresAt: input.expiresAt?.toISOString() ?? null,
-      // null when nothing was written: no licences service.
-      byoMode: central ? byoMode : null,
+      byoMode: planByoMode(planCode),
       terms: input.terms ?? null,
       termsStatus: termsStatus ?? null,
       termsError: termsError ?? null,

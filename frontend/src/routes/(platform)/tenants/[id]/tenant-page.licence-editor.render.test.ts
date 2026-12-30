@@ -9,7 +9,7 @@
 //   · clearing the expiry sends `expiresAt: null` (perpetual), not an omitted key;
 //   · `seats_below_usage` names the numbers instead of a generic refusal;
 //   · licences drift is shown, and an unreachable licences is "could not check", never drift;
-//   · every option says what it means — the BYO help follows the SELECTED value;
+//   · every option says what it means — the LLM-access help follows the SELECTED plan;
 //   · the system tenant gets no editor at all (PATCH answers 409 `system_tenant`).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, unmount, flushSync } from 'svelte';
@@ -275,7 +275,7 @@ describe('tenant licence editor', () => {
 		expect(host.querySelector('[data-testid="tenant-licence-error"]')?.textContent).toContain('[plan_retired]');
 	});
 
-	it('⛔ a plan that FIXES the LLM access shows it as text — no (disabled) select, one non-repeating hint', async () => {
+	it('⛔ the LLM access is read-only text that follows the plan — no select, one non-repeating hint', async () => {
 		// It used to be a disabled <select> plus "Set by the plan: <mode>." — a dropdown that does
 		// not open, followed by a hint repeating it.
 		const limits = { durationDays: null, rateLimitBurst: null, quotaMonthly: null, tokenBudgetMonthly: null };
@@ -289,11 +289,12 @@ describe('tenant licence editor', () => {
 			capabilities: { canRetire: true }
 		}));
 		await openEditor();
-		expect(host.querySelector('select[data-testid="licence-byo"]'), 'the editable select is missing for a non-fixing plan').not.toBeNull();
+		expect(host.querySelector('select[data-testid="licence-byo"]'), 'an editable posture is offered').toBeNull();
+		expect(host.querySelector('[data-testid="licence-byo-value"]')?.textContent?.trim()).toBe('admin_tenants_byo_required');
 		set('licence-plan', 'local-llm');
 		await settle();
 		const field = host.querySelector('[data-testid="licence-byo-help"]')!.closest('.field')!;
-		expect(field.querySelector('select'), 'a select is rendered for a plan-fixed LLM access').toBeNull();
+		expect(field.querySelector('select'), 'a select is rendered for the LLM access').toBeNull();
 		expect(host.querySelector('[data-testid="licence-byo"]')).toBeNull();
 		const value = host.querySelector('[data-testid="licence-byo-value"]');
 		expect(value?.textContent?.trim()).toBe('admin_tenants_byo_local_allowed');
@@ -304,20 +305,18 @@ describe('tenant licence editor', () => {
 		expect(fixed.length).toBe(1);
 		expect(fixed[0]!.textContent).toBe('admin_tenants_byo_fixed_by_plan');
 		expect(host.querySelector('[data-testid="licence-byo-help"]')?.textContent?.trim()).toBe('admin_tenants_byo_help_local_allowed');
-		// What is sent is unchanged: the plan's mode, because it differs from the stored one.
+		// Only the plan is sent; the backend derives the posture from it.
 		await save();
-		expect(patchTenant).toHaveBeenCalledWith('t-1', { planCode: 'local-llm', byoMode: 'local_allowed' });
+		expect(patchTenant).toHaveBeenCalledWith('t-1', { planCode: 'local-llm' });
 	});
 
-	it('BYO, status and name are sent when changed', async () => {
+	it('status and name are sent when changed', async () => {
 		await openEditor();
-		set('licence-byo', 'local_allowed');
 		set('licence-status', 'suspended');
 		set('licence-name', 'Acme Group');
 		await save();
 		expect(patchTenant).toHaveBeenCalledWith('t-1', {
 			name: 'Acme Group',
-			byoMode: 'local_allowed',
 			status: 'suspended'
 		});
 	});
@@ -371,22 +370,32 @@ describe('tenant licence editor', () => {
 });
 
 describe('every option says what it means', () => {
-	it('⛔ the BYO help text follows the SELECTED mode, one explanation per value', async () => {
+	it('⛔ the LLM-access help follows the SELECTED plan, and Reset brings the stored plan’s back', async () => {
+		plans.mockImplementation(async () => ({
+			app: 'commonpractice',
+			defaultPlanCode: 'standard',
+			plans: ['standard', 'local-llm', 'byo'].map((code) => ({
+				id: `p-${code}`, code, name: code, revoked: false, isDefault: code === 'standard', tenantCount: 0,
+				durationDays: null, rateLimitRpm: null, rateLimitBurst: null, quotaMonthly: null, tokenBudgetMonthly: null
+			})),
+			capabilities: { canRetire: true }
+		}));
 		await openEditor();
 		const help = () => host.querySelector('[data-testid="licence-byo-help"]')?.textContent?.trim();
 		expect(help()).toBe('admin_tenants_byo_help_byo_required');
-		set('licence-byo', 'local_allowed');
+		set('licence-plan', 'local-llm');
+		await settle();
 		expect(help()).toBe('admin_tenants_byo_help_local_allowed');
-		set('licence-byo', 'platform_only');
-		expect(help()).toBe('admin_tenants_byo_help_platform_only');
-		// Picking a mode only changes the text; nothing is sent until Save.
+		set('licence-plan', 'byo');
+		await settle();
+		expect(help()).toBe('admin_tenants_byo_help_byo_required');
+		set('licence-plan', 'local-llm');
+		await settle();
+		[...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'admin_tenant_reset')!.click();
+		await settle();
+		expect(help()).toBe('admin_tenants_byo_help_byo_required');
+		// Looking at plans changes only the text; nothing is sent until Save.
 		expect(patchTenant).not.toHaveBeenCalled();
-	});
-
-	it('an unreadable BYO posture says so, and the help says leaving it changes nothing', async () => {
-		tenantLicence.mockResolvedValue(licence({ byoMode: null }));
-		await openEditor();
-		expect(host.querySelector('[data-testid="licence-byo-help"]')?.textContent?.trim()).toBe('admin_tenants_byo_help_unknown');
 	});
 
 	it('the seats, dates, status and plan fields each carry their explanation', async () => {

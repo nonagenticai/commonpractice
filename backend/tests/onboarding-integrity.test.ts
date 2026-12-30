@@ -395,13 +395,10 @@ test('⛔ census C does NOT count a workspace-less PLATFORM row — a super_admi
 // ---------------------------------------------------------------------------------------------
 // Census A4 + repair: TENANTS CP KNOWS ABOUT AND THE LICENCES REGISTRY DOES NOT.
 //
-// ⛔ WHY THIS SWEEP IS NOT COSMETIC. An unregistered tenant is answered `byo_required` by
-// `getTenantByoMode`, and `services/byo-posture.ts` enforces that as a HARD REFUSE — so the
-// workspace cannot make one platform-credentialled LLM call, including against the welcome budget
-// its own create request granted it. The licences service also refuses to MINT for it, so the first
-// member onboard 502s. `routes/admin.ts createTenant` now registers at create; this sweep is what
-// reaches every tenant that predates that, and every create that hit a licences outage (which is
-// deliberately non-fatal there).
+// ⛔ WHY THIS SWEEP IS NOT COSMETIC. The licences service refuses to MINT for an unregistered tenant,
+// so its first member onboard 502s. `routes/admin.ts createTenant` now registers at create; this
+// sweep is what reaches every tenant that predates that, and every create without a licences service
+// (which is deliberately non-fatal there).
 //
 // Harness: the sweep is driven DIRECTLY via `__seatSweepsForTests`, never via
 // `startOnboardingIntegrity()` — that would arm a 5-minute timer for the process lifetime and run
@@ -416,7 +413,6 @@ test('⛔ census C does NOT count a workspace-less PLATFORM row — a super_admi
 interface RegistryCalls {
   probed: string[];
   registered: Array<{ tenantId: string; name: string }>;
-  byoSet: Array<{ tenantId: string; mode: string }>;
 }
 
 /** A licences client that knows about `known` and nothing else. `probeThrowsFor` simulates the
@@ -428,7 +424,7 @@ function makeRegistry(
   const conflictFor = new Set(opts.nameConflictFor ?? []);
   const foreignIdFor = new Set(opts.foreignIdFor ?? []);
   const throwsFor = new Set(opts.probeThrowsFor ?? []);
-  const calls: RegistryCalls = { probed: [], registered: [], byoSet: [] };
+  const calls: RegistryCalls = { probed: [], registered: [] };
   const client = {
     async ensureTenantRegistered(tenantId: string, name: string) {
       if (conflictFor.has(tenantId)) throw new LicencesNameConflictError(name);
@@ -444,16 +440,13 @@ function makeRegistry(
     },
     async revokeByToken() {},
     async revokeByLicenseId() {},
-    async isTenantRegistered(tenantId: string) {
+    async getTenant(tenantId: string) {
       calls.probed.push(tenantId);
       if (throwsFor.has(tenantId)) throw new LicensesAdminError(503, 'licences down');
       // Anything this file did not seed is treated as already registered, so the sweep does no work
       // on another suite's rows and this test asserts only about its own.
-      if (!TENANT_IDS.includes(tenantId)) return true;
-      return known.has(tenantId);
-    },
-    async setTenantByoMode(tenantId: string, mode: string) {
-      calls.byoSet.push({ tenantId, mode });
+      if (!TENANT_IDS.includes(tenantId) || known.has(tenantId)) return { id: tenantId, name: `reg-${tenantId}` };
+      return null;
     },
   } as unknown as LicensesAdminClient;
   return { client, calls };
@@ -481,7 +474,7 @@ async function runRegistrationSweep(client: LicensesAdminClient) {
   }
 }
 
-test('the sweep registers an UNKNOWN active tenant and states its BYO posture — with issuance OFF', async () => {
+test('the sweep registers an UNKNOWN active tenant — with issuance OFF', async () => {
   await seedTenant({ id: T_UNREGISTERED, slug: 'ob-unregistered' });
   await seedTenant({ id: T_REGISTERED, slug: 'ob-registered' });
 
@@ -492,7 +485,6 @@ test('the sweep registers an UNKNOWN active tenant and states its BYO posture �
   // ⚠️ MUTATION TARGET: pass `tenant.name` instead of `tenant.slug` and licences rejects it — the
   // registry constrains the name to `^[a-z0-9][a-z0-9-]*$`, and "Onboarding Integrity ob-…" is not.
   expect(reg.calls.registered[0]!.name).toBe('ob-unregistered');
-  expect(reg.calls.byoSet).toEqual([{ tenantId: T_UNREGISTERED, mode: 'local_allowed' }]);
   expect(out.registered).toBe(1);
   expect(out.failed).toBe(0);
 
@@ -502,20 +494,16 @@ test('the sweep registers an UNKNOWN active tenant and states its BYO posture �
   expect(reg.calls.probed).toContain(T_UNREGISTERED);
 });
 
-test('⛔ an ALREADY-registered tenant is never re-PUT and its BYO posture is never re-asserted', async () => {
+test('⛔ an ALREADY-registered tenant is never re-PUT', async () => {
   await seedTenant({ id: T_REGISTERED, slug: 'ob-registered' });
 
   const reg = makeRegistry({ known: [T_REGISTERED] });
   await runRegistrationSweep(reg.client);
 
-  // ⛔ MUTATION TARGET, AND THE MOST EXPENSIVE ONE IN THIS FILE. Move `setTenantByoMode` above the
-  // `if (registered) continue` — or replace the probe with an unconditional idempotent
-  // `ensureTenantRegistered` — and this sweep re-asserts `local_allowed` over an operator's
-  // deliberate central `byo_required` EVERY FIVE MINUTES, silently moving that customer's LLM spend
-  // onto the platform's credential. The re-PUT would also overwrite any rename done centrally.
+  // ⛔ MUTATION TARGET: replace the probe with an unconditional `ensureTenantRegistered` and the
+  // re-PUT overwrites any rename done centrally.
   expect(reg.calls.probed).toContain(T_REGISTERED);
   expect(reg.calls.registered).toEqual([]);
-  expect(reg.calls.byoSet).toEqual([]);
 });
 
 test('⛔ a probe FAILURE counts as failed, never as "unregistered"', async () => {
@@ -524,13 +512,11 @@ test('⛔ a probe FAILURE counts as failed, never as "unregistered"', async () =
   const reg = makeRegistry({ probeThrowsFor: [T_UNREGISTERED] });
   const out = await runRegistrationSweep(reg.client);
 
-  // ⛔ MUTATION TARGET: make `isTenantRegistered` swallow its errors and return `false`, or wrap this
-  // loop's probe in a `catch { return false }`. A licences outage would then make the sweep re-PUT
-  // the whole fleet every five minutes against a service that is already failing, and re-assert the
-  // BYO posture over every deliberate `byo_required` while doing it.
+  // ⛔ MUTATION TARGET: make `getTenant` swallow its errors and return `null`, or wrap this
+  // loop's probe in a `catch { return null }`. A licences outage would then make the sweep re-PUT
+  // the whole fleet every five minutes against a service that is already failing.
   expect(out.failed).toBe(1);
   expect(reg.calls.registered).toEqual([]);
-  expect(reg.calls.byoSet).toEqual([]);
 });
 
 test('⛔ an OFFBOARDED tenant is never re-registered — the sweep must not resurrect it centrally', async () => {
@@ -604,7 +590,6 @@ test('a licences NAME CONFLICT is counted as a conflict, not a failure, and the 
   const out = await runRegistrationSweep(reg.client);
   expect(out.nameConflicts).toBeGreaterThanOrEqual(1);
   expect(out.failed).toBe(0);
-  expect(reg.calls.byoSet.map((c) => c.tenantId)).not.toContain(T_NAME_CONFLICT);
 
   const [row] = await db
     .select({ link: tenants.central_link })
@@ -625,15 +610,11 @@ test('a tenant already registered under `<slug>-cp` (pre-050) is stamped with TH
     async ensureTenantRegistered(tenantId: string) {
       registered.push(tenantId);
     },
-    async isTenantRegistered(tenantId: string) {
-      if (!TENANT_IDS.includes(tenantId)) return true;
-      return names.has(tenantId);
-    },
     async getTenant(nameOrId: string) {
+      if (!TENANT_IDS.includes(nameOrId)) return { id: nameOrId, name: 'elsewhere' };
       const name = names.get(nameOrId);
       return name ? { id: nameOrId, name } : null;
     },
-    async setTenantByoMode() {},
   } as unknown as LicensesAdminClient;
 
   await runRegistrationSweep(client);
@@ -661,7 +642,6 @@ test('an id licences says is owned by ANOTHER app is a FAILURE (not a name confl
   const out = await runRegistrationSweep(reg.client);
   expect(out.failed).toBeGreaterThanOrEqual(1);
   expect(out.nameConflicts).toBe(0);
-  expect(reg.calls.byoSet.map((c) => c.tenantId)).not.toContain(T_NAME_CONFLICT);
   const [row] = await db
     .select({ link: tenants.central_link })
     .from(tenants)
