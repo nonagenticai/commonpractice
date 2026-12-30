@@ -16,6 +16,7 @@ import {
   LicencesNameConflictError,
   LicencesTenantOwnedByOtherAppError,
   LicensesAdminError,
+  LicensesAdminService,
   type LicensesAdminClient,
   type LicenceTerms,
   type LicencesPlan,
@@ -91,7 +92,6 @@ function makeLicences(
   const calls = {
     attempted: [] as string[],
     registered: [] as Array<{ tenantId: string; name: string; foreignNameExists: boolean }>,
-    byo: [] as Array<{ tenantId: string; mode: string }>,
     minted: [] as Array<{ tenantId: string; terms: LicenceTerms | undefined }>,
     renamed: [] as Array<{ tenantId: string; name: string }>,
     archived: [] as string[],
@@ -120,11 +120,8 @@ function makeLicences(
     async archiveTenant(tenantId) {
       calls.archived.push(tenantId);
     },
-    async setTenantByoMode(tenantId, mode) {
-      calls.byo.push({ tenantId, mode });
-    },
     async listPlans() {
-      return opts.plans ?? [plan('standard'), plan('pro'), plan('legacy', true)];
+      return opts.plans ?? [plan('standard'), plan('byo'), plan('pro'), plan('legacy', true)];
     },
     async createLicense(_subject, tenantId, terms) {
       // 400: a non-transient upstream failure, so the retry loop gives up at once.
@@ -191,7 +188,7 @@ test('another app\'s licences tenant with the same name is NOT a clash → 201 u
   const fake = makeLicences({ foreign: ['tca-netcare'] });
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Netcare', byoMode: 'byo_required' });
+    const res = await post({ name: 'TCA Netcare' });
     expect(res.status).toBe(201);
     const { tenant } = (await res.json()) as Created;
     expect(tenant.name).toBe('TCA Netcare'); // the CP display name is kept
@@ -204,8 +201,6 @@ test('another app\'s licences tenant with the same name is NOT a clash → 201 u
     // Every registration (the create's, then the mint's idempotent pre-register) uses the plain slug.
     expect(new Set(fake.calls.attempted)).toEqual(new Set(['tca-netcare']));
     expect(fake.calls.registered).toEqual([{ tenantId: tenant.id, name: 'tca-netcare', foreignNameExists: true }]);
-    // CP's OWN tenant: its posture is CP's to set.
-    expect(fake.calls.byo).toEqual([{ tenantId: tenant.id, mode: 'byo_required' }]);
     expect(fake.calls.minted.map((m) => m.tenantId)).toEqual([tenant.id]);
 
     const [row] = await cpRows('tca-netcare');
@@ -223,9 +218,9 @@ test('firstAdminEmail without first/last name → 422, and NOTHING is created', 
   __setLicensesAdminForTests(fake.client);
   try {
     for (const body of [
-      { name: 'TCA Nameless', byoMode: 'byo_required', firstAdminEmail: 'boss@tca.test' },
-      { name: 'TCA Nameless', byoMode: 'byo_required', firstAdminEmail: 'boss@tca.test', firstAdminFirstName: 'Ann' },
-      { name: 'TCA Nameless', byoMode: 'byo_required', firstAdminEmail: 'boss@tca.test', firstAdminLastName: 'Lee' },
+      { name: 'TCA Nameless', firstAdminEmail: 'boss@tca.test' },
+      { name: 'TCA Nameless', firstAdminEmail: 'boss@tca.test', firstAdminFirstName: 'Ann' },
+      { name: 'TCA Nameless', firstAdminEmail: 'boss@tca.test', firstAdminLastName: 'Lee' },
     ]) {
       const res = await post(body);
       expect(res.status, JSON.stringify(body)).toBe(422);
@@ -266,7 +261,6 @@ test('firstAdminFirstName/LastName reach the first admin\'s realm identity', asy
   try {
     const res = await post({
       name: 'TCA Named',
-      byoMode: 'byo_required',
       firstAdminEmail: 'boss@tca.test',
       firstAdminFirstName: 'Ann',
       firstAdminLastName: 'de Lee',
@@ -283,17 +277,16 @@ test('firstAdminFirstName/LastName reach the first admin\'s realm identity', asy
   }
 }, 30_000);
 
-test('CP already holds the name → 409 licences_name_unavailable after ONE attempt (no suffix), NO CP row, no posture', async () => {
+test('CP already holds the name → 409 licences_name_unavailable after ONE attempt (no suffix), NO CP row', async () => {
   const fake = makeLicences({ taken: ['tca-raced'] });
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Raced', byoMode: 'local_allowed' });
+    const res = await post({ name: 'TCA Raced' });
     expect(res.status).toBe(409);
     const body = (await res.json()) as { error: string; details: { name: string } };
     expect(body.error).toBe('licences_name_unavailable');
     expect(body.details.name).toBe('tca-raced');
     expect(fake.calls.attempted).toEqual(['tca-raced']);
-    expect(fake.calls.byo).toEqual([]);
     expect(await cpRows('tca-raced')).toEqual([]);
   } finally {
     __setLicensesAdminForTests(undefined);
@@ -304,11 +297,10 @@ test('⛔ the id is registered to ANOTHER app → 502 licences_tenant_owned_by_o
   const fake = makeLicences({ foreignIds: true });
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Foreign', byoMode: 'local_allowed' });
+    const res = await post({ name: 'TCA Foreign' });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toBe('licences_tenant_owned_by_other_app');
     expect(fake.calls.attempted).toEqual(['tca-foreign']);
-    expect(fake.calls.byo).toEqual([]);
     expect(await cpRows('tca-foreign')).toEqual([]);
   } finally {
     __setLicensesAdminForTests(undefined);
@@ -319,7 +311,7 @@ test('adoption is gone: `adoptLicencesTenantId` is refused (422), nothing writte
   const fake = makeLicences();
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Adopt', byoMode: 'local_allowed', adoptLicencesTenantId: LIC_EXISTING_ID });
+    const res = await post({ name: 'TCA Adopt', adoptLicencesTenantId: LIC_EXISTING_ID });
     expect(res.status).toBe(422);
     expect(fake.calls.attempted).toEqual([]);
     expect(await cpRows('tca-adopt')).toEqual([]);
@@ -334,7 +326,6 @@ test('a new name registers with a fresh id under its slug; plan + expiry stored 
   try {
     const res = await post({
       name: 'TCA Fresh',
-      byoMode: 'platform_only',
       maxMembers: 5,
       planCode: 'pro',
       expiresAt: '2027-01-01T00:00:00Z',
@@ -344,7 +335,6 @@ test('a new name registers with a fresh id under its slug; plan + expiry stored 
     expect(tenant.central_link).toBe('registered');
     expect(tenant.licences_name).toBe('tca-fresh');
     expect(fake.calls.registered[0]).toEqual({ tenantId: tenant.id, name: 'tca-fresh', foreignNameExists: false });
-    expect(fake.calls.byo).toEqual([{ tenantId: tenant.id, mode: 'platform_only' }]);
     const [row] = await cpRows('tca-fresh');
     expect(row?.planCode).toBe('pro');
     expect(row?.expiresAt?.toISOString()).toBe('2027-01-01T00:00:00.000Z');
@@ -356,9 +346,10 @@ test('a new name registers with a fresh id under its slug; plan + expiry stored 
       .select({ metadata: auditLog.metadata })
       .from(auditLog)
       .where(eq(auditLog.target_id, tenant.id));
-    const meta = audit?.metadata as { licencesName?: string; planCode?: string } | null;
+    const meta = audit?.metadata as { licencesName?: string; planCode?: string; byoMode?: string } | null;
     expect(meta?.licencesName).toBe('tca-fresh');
     expect(meta?.planCode).toBe('pro');
+    expect(meta?.byoMode).toBe('byo_required');
   } finally {
     __setLicensesAdminForTests(undefined);
   }
@@ -368,10 +359,10 @@ test('an unknown or retired plan → 422 before anything is written', async () =
   const fake = makeLicences();
   __setLicensesAdminForTests(fake.client);
   try {
-    const unknown = await post({ name: 'TCA Plan', byoMode: 'local_allowed', planCode: 'nope' });
+    const unknown = await post({ name: 'TCA Plan', planCode: 'nope' });
     expect(unknown.status).toBe(422);
     expect(((await unknown.json()) as { error: string }).error).toBe('plan_unknown');
-    const retired = await post({ name: 'TCA Plan', byoMode: 'local_allowed', planCode: 'legacy' });
+    const retired = await post({ name: 'TCA Plan', planCode: 'legacy' });
     expect(retired.status).toBe(422);
     expect(((await retired.json()) as { error: string }).error).toBe('plan_retired');
     expect(fake.calls.attempted).toEqual([]);
@@ -387,7 +378,7 @@ test('⛔ a create that fails at the mint VOIDS its licences registration: the r
   const fake = makeLicences({ mintFailsTimes: 1 });
   __setLicensesAdminForTests(fake.client);
   try {
-    const failed = await post({ name: 'TCA Retry', byoMode: 'local_allowed' });
+    const failed = await post({ name: 'TCA Retry' });
     expect(failed.status).toBe(502);
     const voidedId = fake.calls.registered[0]!.tenantId;
     // renamed out of the way, then archived
@@ -396,7 +387,7 @@ test('⛔ a create that fails at the mint VOIDS its licences registration: the r
     ]);
     expect(fake.calls.archived).toEqual([voidedId]);
 
-    const retry = await post({ name: 'TCA Retry', byoMode: 'local_allowed' });
+    const retry = await post({ name: 'TCA Retry' });
     expect(retry.status).toBe(201);
     const { tenant } = (await retry.json()) as Created;
     expect(tenant.licences_name).toBe('tca-retry');
@@ -410,7 +401,7 @@ test('licence mint failure → 502 licences_unavailable and the CP row is remove
   const fake = makeLicences({ mintFails: true });
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Mint Fail', byoMode: 'local_allowed' });
+    const res = await post({ name: 'TCA Mint Fail' });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toBe('licences_unavailable');
     expect(fake.calls.registered.length).toBeGreaterThan(0); // the central steps DID run
@@ -424,7 +415,7 @@ test('removed fields are refused: welcomeBudgetUsd → 422', async () => {
   const fake = makeLicences();
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Budget', byoMode: 'local_allowed', welcomeBudgetUsd: 50 });
+    const res = await post({ name: 'TCA Budget', welcomeBudgetUsd: 50 });
     expect(res.status).toBe(422);
     expect(await cpRows('tca-budget')).toEqual([]);
   } finally {
@@ -473,7 +464,7 @@ test('a minting create records `licence: ok` AND stores the token (control)', as
   const fake = makeLicences();
   __setLicensesAdminForTests(fake.client);
   try {
-    const res = await post({ name: 'TCA Lic Ok', byoMode: 'platform_only' });
+    const res = await post({ name: 'TCA Lic Ok' });
     expect(res.status).toBe(201);
     const { tenant } = (await res.json()) as Created;
     expect(await tokenOf(tenant.id)).not.toBeNull();
@@ -488,7 +479,7 @@ test('⛔ a create where a tenant-level licence already admits the tenant stores
   const level = { on: true };
   __setLicensesAdminForTests(withTenantLevel(fake, level));
   try {
-    const res = await post({ name: 'TCA Lic Level', byoMode: 'platform_only' });
+    const res = await post({ name: 'TCA Lic Level' });
     expect(res.status).toBe(201);
     const { tenant } = (await res.json()) as Created;
     expect(fake.calls.minted).toEqual([]);
@@ -504,7 +495,7 @@ test('⛔ a licence Retry that meets a busy lease → `pending` licence_busy (no
   const level = { on: true }; // create without a token (see above), so there is something to retry
   __setLicensesAdminForTests(withTenantLevel(fake, level));
   try {
-    const res = await post({ name: 'TCA Lic Busy', byoMode: 'platform_only' });
+    const res = await post({ name: 'TCA Lic Busy' });
     const { tenant } = (await res.json()) as Created;
     level.on = false; // the bundle licence went away: CP must mint its own now
     await db
@@ -531,6 +522,61 @@ test('⛔ a licence Retry that meets a busy lease → `pending` licence_busy (no
     expect(sweep.landed).toBeGreaterThanOrEqual(1);
     expect(await tokenOf(tenant.id)).not.toBeNull();
     expect((await provisioningOf(tenant.id)).steps.licence!.status).toBe('ok');
+  } finally {
+    __setLicensesAdminForTests(undefined);
+  }
+}, 30_000);
+
+// ---- the REAL licences client, against a licences API without any byo-mode route -----------------
+//
+// ⛔ Licences removed `/tenants/{id}/byo-mode` and `/tenants/{id}/apps/{app}/byo-mode`; both answer
+// 404. The create used to PUT there, so EVERY new workspace was voided and answered 502. Any path
+// this API does not have is a 404 here too, and every request is recorded.
+test.each(['byo', 'local-llm'])('⛔ a %s workspace is created with no byo-mode request at all', async (planCode) => {
+  const requests: string[] = [];
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  const names = new Map<string, string>();
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (url.origin === 'http://kc.test') return json({ access_token: 'sa' });
+    requests.push(`${method} ${url.pathname}`);
+    const [, root, id, sub] = url.pathname.split('/');
+    if (root === 'tenants' && !sub && method === 'PUT') {
+      names.set(id!, (JSON.parse(String(init.body)) as { name: string }).name);
+      return json({ id, name: names.get(id!) });
+    }
+    if (root === 'tenants' && !sub && method === 'GET') return json({ detail: 'Tenant not found' }, 404);
+    if (root === 'apps' && !sub) return json({ id: 'app-1', key: id });
+    if (root === 'apps' && sub === 'plans') {
+      return json(['byo', 'local-llm'].map((code) => ({ id: `plan-${code}`, code, name: code, revoked: false })));
+    }
+    if (root === 'licenses' && id === 'active') return json({ detail: { error: 'no_active_license' } }, 404);
+    if (root === 'licenses' && id === 'user' && method === 'POST') return json({ id: LIC_ID, subject_id: SUBJ_ID });
+    if (root === 'licenses' && sub === 'tokens' && method === 'POST') return json({ token: 'tca-real-token' });
+    return json({ detail: 'Not Found' }, 404);
+  }) as unknown as typeof fetch;
+  __setLicensesAdminForTests(
+    new LicensesAdminService({
+      adminBaseUrl: 'http://licenses.test',
+      tokenUrl: 'http://kc.test/token',
+      clientId: 'cp-licenses-admin',
+      clientSecret: 'shh',
+      appKey: 'commonpractice',
+      planCode: 'standard',
+      fetchImpl,
+    }),
+  );
+  try {
+    const res = await post({ name: 'TCA Real Client', planCode });
+    expect(res.status).toBe(201);
+    const { tenant } = (await res.json()) as Created;
+    expect(names.get(tenant.id)).toBe('tca-real-client');
+    expect(requests).toContain(`PUT /tenants/${tenant.id}`); // the client really was used
+    expect(requests.filter((r) => r.includes('byo-mode'))).toEqual([]);
+    // Nothing was voided (rename + archive are PATCHes on the tenant).
+    expect(requests.filter((r) => r.startsWith('PATCH'))).toEqual([]);
+    expect((await cpRows('tca-real-client'))[0]?.planCode).toBe(planCode);
   } finally {
     __setLicensesAdminForTests(undefined);
   }

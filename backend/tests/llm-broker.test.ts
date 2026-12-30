@@ -6,6 +6,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   memberEntitlements,
   db,
+  tenants,
   users,
   usageCounters,
   usageEvents,
@@ -25,7 +26,6 @@ import {
 } from '../src/host/llm-broker';
 import type { LlmProvider } from '../src/ai/llm/provider';
 import { linesWithMsg } from './helpers/log-lines';
-import { __setByoPostureForTests } from '../src/services/byo-posture';
 
 const USER_ID = '00000000-0000-0000-0000-0000000b0001';
 const TEST_IDS = [USER_ID];
@@ -1299,8 +1299,10 @@ test('⛔ runner: a keyless byo_required tenant is REFUSED — the mode-driven d
   __setBrokerDepsForTests({ limits: () => ({ dailyLlmCap: 100, weeklySpendUsd: 100 }) });
   const cfg = config.license as { issuanceEnabled: boolean };
   const before = cfg.issuanceEnabled;
+  // The posture is the plan's: a plan other than `local-llm` does not include the platform's models.
+  const [demo] = await db.select({ plan: tenants.plan_code }).from(tenants).where(eq(tenants.id, DEMO_TENANT_ID));
+  await db.update(tenants).set({ plan_code: 'standard' }).where(eq(tenants.id, DEMO_TENANT_ID));
   cfg.issuanceEnabled = true;
-  __setByoPostureForTests({ resolver: async () => 'byo_required' });
   try {
     // A STRUCTURED refusal (the runner needs an `llm_response` frame), not a throw.
     const out = await meterTx(() => brokerLlmCall(USER_ID, { model: 'm', prompt: 'x' }));
@@ -1310,6 +1312,6 @@ test('⛔ runner: a keyless byo_required tenant is REFUSED — the mode-driven d
     expect(rows.reduce((n, r) => n + r.llm_calls, 0)).toBe(0);
   } finally {
     cfg.issuanceEnabled = before;
-    __setByoPostureForTests(undefined);
+    await db.update(tenants).set({ plan_code: demo!.plan }).where(eq(tenants.id, DEMO_TENANT_ID));
   }
 });

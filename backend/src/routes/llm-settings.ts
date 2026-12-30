@@ -22,7 +22,7 @@ import {
   type LlmProviderKind,
 } from '../ai/llm/provider-catalog';
 import { resolveChatProvider, resolveAdHocChat } from '../ai/llm/select';
-import { tenantByoMode, tenantOwnKeyAllowed, TenantByoDisabledError } from '../services/byo-posture';
+import { tenantByoMode } from '../services/byo-posture';
 // The BROKER's own limits accessor, deliberately — so the save-time check and the call-time
 // enforcement read the identical snapshot and can never disagree about what is allowlisted.
 import { getGovernanceLimits } from '../host/llm-broker';
@@ -185,8 +185,8 @@ const getSettings = route(async (req) => {
     .from(tenantLlmSettings)
     .where(eq(tenantLlmSettings.tenant_id, tenantId))
     .limit(1);
-  // The workspace's LLM-access posture (licences `byo_mode`), so the screen can switch the key
-  // field off for `platform_only` and say why. `null` = unknown (no licences service in dev/CI).
+  // The workspace's LLM-access posture, from its plan (services/byo-posture.ts). `null` = not
+  // enforced (issuance off, dev/CI).
   const byoMode = await tenantByoMode(tenantId);
   if (!row) return jsonResponse({ configured: false, byoMode });
   return jsonResponse({
@@ -214,11 +214,6 @@ const putSettings = route(async (req) => {
   const { effectiveTenantId: tenantId } = await requireTenantAdmin(req);
   const body = putSchema.parse(await readJson(req));
   const now = new Date();
-  // ⛔ `platform_only` switches bringing-your-own-key OFF (ai/llm/select.ts ignores such a key at
-  // call time). Refuse to store one rather than accept a key that will never be used. Checked
-  // before the probe, so a refused key is never even sent to its vendor.
-  if (body.apiKey && !(await tenantOwnKeyAllowed(tenantId))) throw new TenantByoDisabledError(tenantId);
-
   // Validate against the catalog so the UI and stored state stay coherent. Resolve which preset
   // the (provider, base_url) pair names; a non-custom preset pins its model list + key requirement.
   const presetKey = presetKeyFor(body.provider, body.baseUrl ?? null);

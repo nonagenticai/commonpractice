@@ -50,10 +50,6 @@
 
 	let saving = $state(false);
 	let banner = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
-	// `platform_only` (demo/trial): bringing your own key is switched OFF — the backend refuses a key
-	// (403 `llm_byo_disabled`) and ignores any stored one, so the key field is disabled and says why.
-	let byoLocked = $state(false);
-
 	const preset = $derived(presets.find((p) => p.key === presetKey));
 	const isCustom = $derived(preset?.custom ?? false);
 	const requiresKey = $derived(preset?.requiresKey ?? false);
@@ -81,7 +77,6 @@
 	}
 
 	function hydrate(s: LlmSettings) {
-		byoLocked = s.byoMode === 'platform_only';
 		if (!s.configured) return;
 		presetKey = s.preset ?? 'local';
 		model = s.model ?? '';
@@ -143,7 +138,6 @@
 			model.trim().length > 0 &&
 			(!isCustom || baseUrl.trim().length > 0) &&
 			(!requiresKey || hasKey || apiKey.trim().length > 0) &&
-			(!byoLocked || !requiresKey) &&
 			(temperature === null || (temperature >= 0 && temperature <= 2)) &&
 			paramsError === null &&
 			!saving
@@ -241,7 +235,6 @@
 						{#each presets as p (p.key)}<option value={p.key}>{p.label}</option>{/each}
 					</select>
 					{#if preset && !requiresKey}<div class="hint">{m.llmset_provider_local_hint()}</div>{/if}
-					{#if byoLocked}<div class="hint byo-locked" role="note">{m.llmset_byo_locked()}</div>{/if}
 				</div>
 
 				<div class="field">
@@ -280,7 +273,7 @@
 				{#if requiresKey || hasKey}
 					<div class="field">
 						<label for="apikey">{m.llmset_apikey_label()}</label>
-						<input id="apikey" type="password" bind:value={apiKey} placeholder={m.llmset_apikey_placeholder()} maxlength="500" autocomplete="off" disabled={byoLocked} />
+						<input id="apikey" type="password" bind:value={apiKey} placeholder={m.llmset_apikey_placeholder()} maxlength="500" autocomplete="off" />
 						<div class="hint">
 							{#if hasKey}<span class="key-set">{m.llmset_apikey_set()}</span> {/if}{m.llmset_apikey_hint()}
 						</div>

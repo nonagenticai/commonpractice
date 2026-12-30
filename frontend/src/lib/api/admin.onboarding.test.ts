@@ -145,10 +145,10 @@ describe('adminApi C.2b tenant-user wrappers', () => {
 			jsonRes(409, { error: 'licences_tenant_exists', message: 'exists', details: { id: 'L1', name: 'Acme' } })
 		);
 		const err = (await adminApi
-			.createTenant({ name: 'Acme', byoMode: 'byo_required', firstAdminEmail: 'a@acme.com' })
+			.createTenant({ name: 'Acme', planCode: 'byo', firstAdminEmail: 'a@acme.com' })
 			.catch((e) => e)) as ApiError;
 		const body = JSON.parse((authFetch.mock.calls[0]![1] as RequestInit).body as string);
-		expect(body).toEqual({ name: 'Acme', byoMode: 'byo_required', firstAdminEmail: 'a@acme.com' });
+		expect(body).toEqual({ name: 'Acme', planCode: 'byo', firstAdminEmail: 'a@acme.com' });
 		expect(body).not.toHaveProperty('welcomeBudgetUsd');
 		expect(err).toMatchObject({ status: 409, code: 'licences_tenant_exists', details: { id: 'L1', name: 'Acme' } });
 	});

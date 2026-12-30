@@ -278,31 +278,6 @@ export interface LicensesAdminClient {
   archiveTenant?(tenantId: string): Promise<void>;
 
   /**
-   * Is this tenant id known to the licences registry at all?
-   *
-   * The reconciler's probe. CP has NO local column recording central registration — adding one
-   * would be a migration — so "unregistered" can only be answered by asking. A
-   * `GET /tenants/{id}/byo-mode` 404 is that answer — the same `tenant_not_found_in_registry`
-   * literal `getTenantByoMode` already branches on (NOT `GET /tenants/{id}`, whose 404 is generic and
-   * also covers a foreign tenant; see the implementation). ⚠️ Branch on the LITERAL, never on the bare 404: an unmatched ROUTE is also
-   * a 404, and reading that as "no tenant is registered anywhere" would make the repair sweep
-   * re-register the entire fleet on every tick.
-   */
-  isTenantRegistered?(tenantId: string): Promise<boolean>;
-
-  /**
-   * Declare the tenant's BYO posture centrally, for THIS app.
-   *
-   * ⛔ AN UNSET POSTURE IS NOT A NEUTRAL POSTURE. `services/byo-posture.ts` fails CLOSED when it
-   * cannot resolve one (`byo_required`), and `getTenantByoMode` answers an unregistered tenant
-   * `byo_required` by the same rule. So a tenant nobody ever set a posture for is refused the
-   * platform credential on every LLM call — a brand-new workspace that was just granted a welcome
-   * budget it is then forbidden to spend. Stating the posture at create is what stops "we never
-   * said" from being read as "the customer pays their own provider".
-   */
-  setTenantByoMode?(tenantId: string, mode: ByoMode): Promise<void>;
-
-  /**
    * Resolve the ACTIVE `commonpractice` licence the tenant holds, whoever the holder is.
    *
    * ⭐ WHY THIS EXISTS: LICENCES ARE TENANT-LEVEL (ruling 2026-09-28). A tenant's bundle carries ONE
@@ -324,7 +299,7 @@ export interface LicensesAdminClient {
    *
    * Returns `null` ONLY for the service's own `no_active_license` 404. Every other non-2xx (including
    * an unmatched-route 404) THROWS — reading an outage or a wrong path as "no licence" is how a gate
-   * stops being able to fail. Same literal-not-status discrimination as `isTenantRegistered`.
+   * stops being able to fail. Same literal-not-status discrimination as `getTenant`.
    *
    * Optional in the TYPE for the reason the block above gives (dozens of test fakes). Unlike the
    * three writes, a caller MAY treat its absence as "cannot tell" — see the callers.
@@ -599,22 +574,6 @@ export function tenantLicenceSubjects(tenantId: string): [string, string] {
 export function isTenantLicenceSubject(sub: string | null | undefined): boolean {
   return typeof sub === 'string' && sub.startsWith(TENANT_LICENCE_SUBJECT_PREFIX);
 }
-
-/**
- * The BYO posture a tenant CP creates is born with.
- *
- * `local_allowed` — this workspace may run on the platform's credential. It is the commercially
- * correct default for a tenant created through CP's own super_admin console: that flow grants a
- * welcome budget (`grantTenantBudget`) whose entire purpose is platform-paid spend, and a
- * `byo_required` tenant cannot spend it. A customer who genuinely brings their own provider is
- * moved to `byo_required` centrally, in the licences service, which is where that commercial fact
- * is owned — CP states the default, it does not own the posture.
- *
- * ⚠️ Deliberately a CONSTANT here and not an env var. It is a commercial default, not a deployment
- * knob; an operator who could set `CP_NEW_TENANT_BYO_MODE=byo_required` would silently make every
- * new workspace unable to use the budget the same request grants it.
- */
-export const NEW_TENANT_BYO_MODE: ByoMode = 'local_allowed';
 
 interface CachedToken {
   token: string;
@@ -1181,39 +1140,6 @@ export class LicensesAdminService implements LicensesAdminClient {
       );
     }
   }
-  /**
-   * GET /tenants/{id}/byo-mode?app=<appKey>&on_unresolved=error → the tenant's BYO posture for
-   * THIS product (a per-app override if one exists, else the tenant-wide value).
-   *
-   * `on_unresolved=error`, not the licences default `fail_closed`: the default answers a DB fault
-   * with a 200 `byo_required` it fabricated, which a cache here would then hold as a commercial
-   * fact. With `error` a fault is a 503 and the caller (services/byo-posture.ts) decides what an
-   * unknown posture means — it keeps the last known value, and fails closed only with none.
-   *
-   * A 404 `tenant_not_found_in_registry` (nested in FastAPI's `detail`; see `notFoundLiteral`) is
-   * answered as `byo_required`: an unregistered tenant can
-   * hold no licence, so it is never entitled to the platform's credential. That mirrors how billing
-   * reads the same 404.
-   */
-  async getTenantByoMode(tenantId: string): Promise<ByoMode> {
-    const res = await this.authed(
-      'GET',
-      `tenants/${encodeURIComponent(tenantId)}/byo-mode?app=${encodeURIComponent(this.appKey)}&on_unresolved=error`,
-    );
-    if (res.status === 404) {
-      // Branch on the literal, never the status alone — an unmatched ROUTE is also a 404.
-      if ((await notFoundLiteral(res)) === 'tenant_not_found_in_registry') return 'byo_required';
-    }
-    if (!res.ok) {
-      throw new LicensesAdminError(res.status, `read byo_mode for tenant ${tenantId} failed: HTTP ${res.status}`);
-    }
-    const body = (await res.json()) as { byo_mode?: string };
-    if (body.byo_mode !== 'local_allowed' && body.byo_mode !== 'byo_required' && body.byo_mode !== 'platform_only') {
-      throw new LicensesAdminError(502, `byo_mode response for tenant ${tenantId} carried '${String(body.byo_mode)}'`);
-    }
-    return body.byo_mode;
-  }
-
   /** GET /licenses/active — see the interface doc (`null` only on the `no_active_license` literal). */
   async getActiveLicense(
     tenantId: string,
@@ -1253,7 +1179,7 @@ export class LicensesAdminService implements LicensesAdminClient {
    * the precise shape of a gate that cannot fail. So the literal `tenant_not_found_in_registry` is
    * the ONLY 404 treated as success (a tenant created before central registration existed genuinely
    * has no registry row to archive, and that is a real, expected state for this deployment); every
-   * other 404 throws like any other non-2xx. Same discrimination `getTenantByoMode` applies.
+   * other 404 throws like any other non-2xx.
    */
   async archiveTenant(tenantId: string): Promise<void> {
     const res = await this.authed('PATCH', `tenants/${encodeURIComponent(tenantId)}/archive`, {
@@ -1266,42 +1192,6 @@ export class LicensesAdminService implements LicensesAdminClient {
     if (!res.ok) {
       throw new LicensesAdminError(res.status, `archive tenant ${tenantId} failed: HTTP ${res.status}`);
     }
-  }
-
-  /**
-   * GET /tenants/{id}/byo-mode?on_unresolved=error → is this tenant in the registry?
-   *
-   * ⛔ WHY BYO-MODE AND NOT `GET /tenants/{id}`. The plain tenant read answers a GENERIC 404
-   * `{"detail": "Tenant not found"}` both for an absent tenant AND for a foreign tenant the caller
-   * cannot see, so it can never carry the registry literal and cannot tell absent from hidden —
-   * probing it made every unregistered tenant throw on every tick (commonpractice#417). The
-   * byo-mode read answers 404 `{"detail": {"error": "tenant_not_found_in_registry", …}}` ONLY for
-   * an absent tenant (malformed id → 400 `malformed_tenant_selector`, fault → 503 with
-   * `on_unresolved=error`). The literal is nested in FastAPI's `detail` envelope; see
-   * `notFoundLiteral`. No `app` param: registration is tenant-level, not per-product.
-   *
-   * ⛔ ONLY TWO OUTCOMES ARE ALLOWED TO BE A BOOLEAN: a 2xx (registered) and the registry's own
-   * `tenant_not_found_in_registry` 404 (not registered). Everything else — a transport failure, a
-   * 401 from a rotated SA credential, a 503, an unmatched route, a literal-less 404 — THROWS.
-   * Collapsing those into `false` would make the reconciler read a licences outage as "the whole
-   * fleet is unregistered" and re-PUT every tenant on every tick, against a service that is already
-   * failing.
-   */
-  async isTenantRegistered(tenantId: string): Promise<boolean> {
-    const res = await this.authed(
-      'GET',
-      `tenants/${encodeURIComponent(tenantId)}/byo-mode?on_unresolved=error`,
-    );
-    if (res.status === 404) {
-      if ((await notFoundLiteral(res)) === 'tenant_not_found_in_registry') return false;
-    }
-    if (!res.ok) {
-      throw new LicensesAdminError(
-        res.status,
-        `probe tenant ${tenantId} registration failed: HTTP ${res.status}`,
-      );
-    }
-    return true;
   }
 
   /** POST /internal/tenants/{id}/bundles/{bundle}/ensure — see the interface doc. */
@@ -1365,42 +1255,12 @@ export class LicensesAdminService implements LicensesAdminClient {
       `${what} failed: HTTP ${res.status} ${code}${upstreamMessage ? ` — ${upstreamMessage}` : ''}`,
     );
   }
-
-  /**
-   * PUT /tenants/{id}/apps/{app_key}/byo-mode → state this tenant's BYO posture for THIS product.
-   *
-   * ⛔ THE PER-APP ROUTE, NOT THE TENANT-WIDE ONE, AND THEY ARE DIFFERENT COMMERCIAL STATEMENTS.
-   * Verified against licences `main.py` (`set_tenant_app_byo_mode`, PUT
-   * `/tenants/{name_or_id}/apps/{app_key}/byo-mode`, body `{byo_mode}`, role `license-admin`). The
-   * tenant-wide value is a PATCH on `/tenants/{id}/byo-mode` and governs every product the customer
-   * holds — writing there because CP wants its own posture would change the posture of products CP
-   * knows nothing about. (An earlier draft of this method guessed `PUT /tenants/{id}/byo-mode?app=`:
-   * FastAPI drops an unknown query parameter, so that call would have returned 200 having set the
-   * TENANT-WIDE mode — the loudest possible wrong answer, silently.)
-   */
-  async setTenantByoMode(tenantId: string, mode: ByoMode): Promise<void> {
-    const res = await this.authed(
-      'PUT',
-      `tenants/${encodeURIComponent(tenantId)}/apps/${encodeURIComponent(this.appKey)}/byo-mode`,
-      { jsonBody: { byo_mode: mode } },
-    );
-    if (!res.ok) {
-      throw new LicensesAdminError(
-        res.status,
-        `set byo_mode '${mode}' for tenant ${tenantId} failed: HTTP ${res.status}`,
-      );
-    }
-  }
 }
-
-export type ByoMode = 'local_allowed' | 'byo_required' | 'platform_only';
 
 /** The members of `LicensesAdminClient` that are optional in the type — see the block on the
  *  interface for why they are optional and why they must never be called with `?.`. */
 type OptionalAdminMethod =
   | 'archiveTenant'
-  | 'isTenantRegistered'
-  | 'setTenantByoMode'
   | 'getActiveLicense'
   | 'getTenant'
   | 'renameTenant'

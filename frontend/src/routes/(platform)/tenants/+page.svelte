@@ -7,7 +7,7 @@
 	import { onMount } from 'svelte';
 	import { adminApi, ApiError } from '$lib/api/admin';
 	import { errorText, writeErrorText } from '$lib/api/error-message';
-	import { seatsUsedOf, type PlatformTenant, type ByoMode, type CreatedInvite, type LicencePlan } from '$lib/types/admin';
+	import { seatsUsedOf, type PlatformTenant, type CreatedInvite, type LicencePlan } from '$lib/types/admin';
 	import { dateInputToIso } from '$lib/admin/licence-terms';
 	import { addBundleKeys, failedBundleKeys, MAX_BUNDLES } from '$lib/admin/licence-bundles';
 	import { licenseChipFor } from '$lib/admin/license-chip';
@@ -15,9 +15,7 @@
 		EMPTY_TERMS_DRAFT,
 		NEW_TENANT_PLAN,
 		parseTermsDraft,
-		planFixedByo,
 		planHelp,
-		postureFor,
 		rateCardToDraft,
 		type TermsDraft
 	} from '$lib/admin/billing-terms';
@@ -48,13 +46,11 @@
 	// identity minted without them is stopped at Keycloak's profile form on first sign-in.
 	let firstAdminFirstName = $state('');
 	let firstAdminLastName = $state('');
-	let byoMode = $state<ByoMode>('byo_required');
 	let maxMembers = $state('');
 	let busy = $state(false);
 	// Licence terms at create (A2). `planCode` '' = not chosen yet (the plan list has not loaded or
-	// could not be read) → omitted from the body together with `byoMode`, and the backend applies
-	// NEW_TENANT_PLAN (byo). `effectivePlan` is what that create will actually be on, so the
-	// posture field shows byo's fixed posture instead of sending a contradicting byoMode.
+	// could not be read) → omitted from the body, and the backend applies NEW_TENANT_PLAN
+	// (byo). `effectivePlan` is what that create will actually be on; the LLM-access text follows it.
 	let planCode = $state('');
 	const effectivePlan = $derived(planCode || NEW_TENANT_PLAN);
 	let startsAt = $state('');
@@ -66,14 +62,6 @@
 	let plansError = $state(false);
 	const activePlans = $derived(plans.filter((p) => !p.revoked));
 	const selectedPlan = $derived(plans.find((p) => p.code === planCode) ?? null);
-	// local-llm / byo FIX the posture: the select follows the plan and is locked; the body omits it.
-	const fixedByo = $derived(planFixedByo(effectivePlan));
-	// The posture the OPERATOR last chose; a plan that fixes it overrides it only while selected.
-	let chosenByo = $state<ByoMode>('byo_required');
-	$effect(() => {
-		const want = postureFor(effectivePlan, chosenByo);
-		if (byoMode !== want) byoMode = want;
-	});
 	const selectedPlanHelp = $derived(planHelp(effectivePlan));
 	let terms = $state<TermsDraft>({ ...EMPTY_TERMS_DRAFT });
 	// Licences bundles (backend 0104): free-form keys as chips — licences has no listing endpoint and
@@ -235,7 +223,6 @@
 		try {
 			const res = await adminApi.createTenant({
 				name: name.trim(),
-				...(fixedByo ? {} : { byoMode }),
 				...(parsedTerms.terms ? { terms: parsedTerms.terms } : {}),
 				...(firstAdminEmail.trim()
 					? {
@@ -255,8 +242,6 @@
 			firstAdminFirstName = '';
 			firstAdminLastName = '';
 			maxMembers = '';
-			byoMode = 'byo_required';
-			chosenByo = 'byo_required';
 			startsAt = '';
 			expiresAt = '';
 			terms = rateCardDraft ? { ...rateCardDraft } : { ...EMPTY_TERMS_DRAFT };
@@ -379,8 +364,7 @@
 					</div>
 				{/if}
 				<div class="field wide">
-					<ByoModeField id="tbyo" testid="create" bind:value={byoMode} fixed={fixedByo}
-						onchoose={(mode) => (chosenByo = mode)} />
+					<ByoModeField id="tbyo" testid="create" planCode={effectivePlan} />
 				</div>
 				<div class="field">
 					<label for="tplan">{m.admin_tenants_plan_label()}</label>

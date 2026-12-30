@@ -1,6 +1,6 @@
 // tests/tenant-licence-control.test.ts — A2 §3/§4: the super_admin licence editor.
 //
-// PATCH /api/tenants/:id with planCode / startsAt / expiresAt / byoMode / name / maxMembers, and
+// PATCH /api/tenants/:id with planCode / startsAt / expiresAt / name / maxMembers, and
 // GET /api/tenants/:id/licence. Live routes against the test postgres; the licences service is a
 // STATEFUL fake that behaves like licences on the point that matters: at most ONE active licence
 // per (tenant, app, subject), and `POST /licenses/user/{sub}` hands the existing one back — old
@@ -18,7 +18,6 @@ import {
   type LicensesAdminClient,
   type LicenceTerms,
   type LicencesPlan,
-  type ByoMode,
 } from '../src/services/licenses-admin';
 import { __setLicenseClientForTests, type LicenseClient } from '../src/services/license-client';
 import {
@@ -122,7 +121,6 @@ function makeLicences(opts: { takenNames?: string[]; mintFails?: boolean; regist
   /** Switchable faults (mutate in a test). */
   const failures = { revokeIds: new Set<string>(), list: false, introspect: false };
   const renames: string[] = [];
-  const byo: Array<{ tenantId: string; mode: ByoMode }> = [];
   const taken = new Set(opts.takenNames ?? []);
   const ms = (d: Date | null | undefined) => d?.getTime() ?? null;
   const sameTerms = (l: FakeLicence, t: LicenceTerms) =>
@@ -138,7 +136,7 @@ function makeLicences(opts: { takenNames?: string[]; mintFails?: boolean; regist
     plan: { code: l.planCode } as never,
     expires_at: l.expiresAt?.toISOString() ?? null,
   });
-  const client: LicensesAdminClient & { getTenantByoMode(id: string): Promise<ByoMode> } = {
+  const client: LicensesAdminClient = {
     async ensureTenantRegistered(_id, name) {
       order.push(`register:${name}`);
       if (opts.registerConflict) throw new LicencesNameConflictError(name);
@@ -183,12 +181,6 @@ function makeLicences(opts: { takenNames?: string[]; mintFails?: boolean; regist
       if (taken.has(name)) throw new LicencesNameConflictError(name);
       renames.push(name);
     },
-    async setTenantByoMode(tenantId, mode) {
-      byo.push({ tenantId, mode });
-    },
-    async getTenantByoMode() {
-      return 'local_allowed';
-    },
     async listSubjectLicences(sub) {
       if (failures.list) throw new LicensesAdminError(503, 'licences down (list)');
       return licences
@@ -217,7 +209,7 @@ function makeLicences(opts: { takenNames?: string[]; mintFails?: boolean; regist
       return view(l, TENANT);
     },
   } as unknown as LicenseClient;
-  return { client, introspector, licences, order, renames, byo, failures };
+  return { client, introspector, licences, order, renames, failures };
 }
 
 async function cleanup() {
@@ -591,14 +583,15 @@ test('A2 Test 7: seats below members + pending invites → 409 seats_below_usage
   expect(a?.metadata).toMatchObject({ before: 10, after: 3 });
 });
 
-// ---- BYO + GET licence --------------------------------------------------------------------------
+// ---- LLM posture + GET licence --------------------------------------------------------------------------
 
-test('byoMode → the per-app posture is set centrally, audited before/after', async () => {
-  const res = await call('PATCH', `/api/tenants/${TENANT}`, { byoMode: 'byo_required' });
-  expect(res.status).toBe(200);
-  expect(fake.byo).toEqual([{ tenantId: TENANT, mode: 'byo_required' }]);
-  const [a] = await audits('tenant.byo_mode');
-  expect(a?.metadata).toMatchObject({ before: 'local_allowed', after: 'byo_required' });
+test('byoMode cannot be set: a PATCH carrying it is refused (422) and the valid fields beside it are not applied', async () => {
+  const before = await tenantRow();
+  for (const body of [{ byoMode: 'byo_required' }, { byoMode: 'local_allowed', planCode: 'pro', maxMembers: 7 }]) {
+    expect((await call('PATCH', `/api/tenants/${TENANT}`, body)).status).toBe(422);
+  }
+  expect(await tenantRow()).toEqual(before);
+  expect(fake.order).toEqual([]);
 });
 
 test('GET /api/tenants/:id/licence → CP terms + THE TENANT LICENCE (by its cp-tenant holder) side by side', async () => {
@@ -615,7 +608,7 @@ test('GET /api/tenants/:id/licence → CP terms + THE TENANT LICENCE (by its cp-
     status: 'active',
     licenceId: row.licence_id,
     holder: row.licence_subject_sub,
-    byoMode: 'local_allowed',
+    byoMode: 'byo_required', // from the plan: `pro` does not include the platform's models
     licencesName: 'a2c-acme',
     live: { active: true, licenceId: row.licence_id, planCode: 'pro' },
     liveError: null,

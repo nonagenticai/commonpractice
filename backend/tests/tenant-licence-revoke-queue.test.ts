@@ -88,9 +88,6 @@ function makeFake() {
   });
   const client = {
     async ensureTenantRegistered() {},
-    async isTenantRegistered() {
-      return true;
-    },
     async createLicense(sub: string, tenantId: string, terms?: LicenceTerms) {
       const t = terms ?? { planCode: 'standard' };
       const a = ls.find((l) => l.sub === sub && l.tenant === tenantId && !l.revoked);
@@ -136,10 +133,6 @@ function makeFake() {
       return null;
     },
     async renameTenant() {},
-    async setTenantByoMode() {},
-    async getTenantByoMode() {
-      return 'local_allowed';
-    },
     async archiveTenant() {},
     async listSubjectLicences(sub: string) {
       return ls

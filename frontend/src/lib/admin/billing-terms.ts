@@ -1,4 +1,4 @@
-// src/lib/admin/billing-terms.ts — the plan → BYO-posture rule and the billing-terms form parser.
+// src/lib/admin/billing-terms.ts — the plan → LLM-posture rule and the billing-terms form parser.
 // Pure, so vitest can pin them without a component (the backend twin is services/plan-posture.ts
 // and services/tenant-terms.ts).
 import type { ByoMode, TenantTerms } from '$lib/types/admin';
@@ -11,20 +11,10 @@ export const BYO_PLAN = 'byo';
  *  describes existing workspaces with no stored plan. */
 export const NEW_TENANT_PLAN = BYO_PLAN;
 
-/** The posture a plan FIXES (the backend refuses a contradiction), or null when it is free. */
-export function planFixedByo(planCode: string | null | undefined): ByoMode | null {
-	if (planCode === LOCAL_LLM_PLAN) return 'local_allowed';
-	if (planCode === BYO_PLAN) return 'byo_required';
-	return null;
-}
-
-/**
- * The posture the BYO select should show for `planCode`: the one the plan FIXES, else the one the
- * operator last chose THEMSELVES. ⛔ Not "whatever the select last held": switching standard → byo →
- * standard used to leave `byo_required` behind, so the next save sent a posture nobody chose.
- */
-export function postureFor<T extends ByoMode | ''>(planCode: string | null | undefined, chosen: T): ByoMode | T {
-	return planFixedByo(planCode) ?? chosen;
+/** The LLM posture of a workspace on `planCode`: a pure function of the plan, never a choice
+ *  (backend twin: `planByoMode`, services/plan-posture.ts). */
+export function planByoMode(planCode: string | null | undefined): ByoMode {
+	return planCode === LOCAL_LLM_PLAN ? 'local_allowed' : 'byo_required';
 }
 
 /** What the selected plan MEANS, in plain words; `null` for a plan with no specific help. */

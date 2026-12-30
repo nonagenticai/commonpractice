@@ -31,13 +31,9 @@ export const LICENCE_STATUS_LABEL: Record<TenantLicenceStatus, () => string> = {
 	unlicensed: m.admin_licence_status_unlicensed
 };
 
-/** The BYO / LLM-access postures, in the order the selects list them. */
-export const BYO_MODES: readonly ByoMode[] = ['byo_required', 'local_allowed', 'platform_only'];
-
 export const BYO_MODE_LABEL: Record<ByoMode, () => string> = {
 	byo_required: m.admin_tenants_byo_required,
-	local_allowed: m.admin_tenants_byo_local_allowed,
-	platform_only: m.admin_tenants_byo_platform_only
+	local_allowed: m.admin_tenants_byo_local_allowed
 };
 
 /**
@@ -46,27 +42,13 @@ export const BYO_MODE_LABEL: Record<ByoMode, () => string> = {
  *  · byo_required — `services/byo-posture.ts assertPlatformCredentialAllowed` refuses every
  *    platform credential (403 `llm_byo_key_required`); the customer pays the provider and is
  *    invoiced only a markup on that spend.
- *  · local_allowed — the licences default for a new tenant (licences migration 042, CP
- *    `NEW_TENANT_BYO_MODE`): the platform model/key may be used; a key of the tenant's own, when
- *    configured, is used instead (`ai/llm/select.ts resolveChatProvider`).
- *  · platform_only — licences migration 007 (demo/trial): locked to platform inference.
- *    worker_management ignores a stored external provider row and refuses to save one; CP does
- *    the same (`ai/llm/select.ts` ignores a `tenant_byo` row, `routes/llm-settings.ts` refuses to
- *    store a key with 403 `llm_byo_disabled`). A platform-funded welcome budget is still used.
- * `''` = licences could not be read; the editor sends nothing for it.
+ *  · local_allowed — the `local-llm` plan: the platform's local model may be used; a key of the
+ *    tenant's own, when configured, is used instead (`ai/llm/select.ts resolveChatProvider`).
  */
-export function byoModeHelp(mode: ByoMode | ''): string {
-	switch (mode) {
-		case 'byo_required':
-			return m.admin_tenants_byo_help_byo_required();
-		case 'local_allowed':
-			return m.admin_tenants_byo_help_local_allowed();
-		case 'platform_only':
-			return m.admin_tenants_byo_help_platform_only();
-		default:
-			return m.admin_tenants_byo_help_unknown();
-	}
-}
+export const BYO_MODE_HELP: Record<ByoMode, () => string> = {
+	byo_required: m.admin_tenants_byo_help_byo_required,
+	local_allowed: m.admin_tenants_byo_help_local_allowed
+};
 
 /** The selected plan's limits as one line ("Requests per minute: 60 · …"), from the plans list. */
 export function planLimitsText(plan: LicencePlan, locale: string): string {

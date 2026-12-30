@@ -1,62 +1,89 @@
-// tests/byo-posture.test.ts — the posture cache's semantics for an UNKNOWN posture (no DB).
-import { test, expect, afterEach } from 'bun:test';
+// tests/byo-posture.test.ts — the LLM posture is a pure function of the workspace's own plan row.
+// Real Postgres; no licences client is configured here, so any attempt to ask that service would fail.
+import { test, expect, beforeEach, afterEach, afterAll } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { config } from '../src/config';
-import { tenantByoMode, __setByoPostureForTests } from '../src/services/byo-posture';
+import { db, tenants } from '../src/db/client';
+import {
+  assertPlatformCredentialAllowed,
+  tenantByoMode,
+  TenantByoKeyRequiredError,
+} from '../src/services/byo-posture';
+import { planByoMode, NEW_TENANT_PLAN } from '../src/services/plan-posture';
 
 const TENANT = '0e5d0000-0000-4000-8000-0000000b0001';
-const cfg = config.license as { issuanceEnabled: boolean };
-const ISSUANCE = cfg.issuanceEnabled;
+const ABSENT = '0e5d0000-0000-4000-8000-0000000b0002';
+const cfg = config.license as { issuanceEnabled: boolean; planCode: string };
+const WAS = { issuance: cfg.issuanceEnabled, planCode: cfg.planCode };
 
+const drop = () => db.delete(tenants).where(eq(tenants.id, TENANT));
+const setPlan = (plan: string | null) => db.update(tenants).set({ plan_code: plan }).where(eq(tenants.id, TENANT));
+
+beforeEach(async () => {
+  await drop();
+  await db.insert(tenants).values({ id: TENANT, name: 'byo-posture', slug: 'byo-posture-b0001' });
+  cfg.issuanceEnabled = true;
+}, 30_000);
 afterEach(() => {
-  cfg.issuanceEnabled = ISSUANCE;
-  __setByoPostureForTests(undefined);
+  cfg.issuanceEnabled = WAS.issuance;
+  cfg.planCode = WAS.planCode;
+});
+afterAll(async () => {
+  await drop();
+}, 30_000);
+
+test('only the local-llm plan includes the platform models; every other plan, or none, is byo_required', () => {
+  expect(planByoMode('local-llm')).toBe('local_allowed');
+  for (const plan of ['byo', 'standard', 'tenant-pooled', 'pro', 'LOCAL-LLM', '', null, undefined]) {
+    expect(planByoMode(plan), String(plan)).toBe('byo_required');
+  }
+  expect(planByoMode(NEW_TENANT_PLAN)).toBe('byo_required');
 });
 
-test('issuance OFF → not enforced (null), and the licences service is never asked', async () => {
-  cfg.issuanceEnabled = false;
-  let asked = 0;
-  __setByoPostureForTests({ resolver: async () => (asked++, 'byo_required') });
-  expect(await tenantByoMode(TENANT)).toBeNull();
-  expect(asked).toBe(0);
-});
-
-test('a fresh value is cached for the TTL, then re-read', async () => {
-  cfg.issuanceEnabled = true;
-  let t = 0;
-  let asked = 0;
-  __setByoPostureForTests({ resolver: async () => (asked++, 'local_allowed'), now: () => t });
-  await tenantByoMode(TENANT);
-  t = 59_000;
-  await tenantByoMode(TENANT);
-  expect(asked).toBe(1);
-  t = 61_000;
-  await tenantByoMode(TENANT);
-  expect(asked).toBe(2);
-});
-
-test('a FAILED re-read keeps the LAST KNOWN posture — stale beats fabricated', async () => {
-  cfg.issuanceEnabled = true;
-  let t = 0;
-  let fail = false;
-  __setByoPostureForTests({
-    resolver: async () => {
-      if (fail) throw new Error('licenses down');
-      return 'local_allowed';
-    },
-    now: () => t,
-  });
+test('a keyless local-llm workspace is allowed the platform credential; byo and standard are refused', async () => {
+  await setPlan('local-llm');
   expect(await tenantByoMode(TENANT)).toBe('local_allowed');
-  fail = true;
-  t = 120_000;
-  expect(await tenantByoMode(TENANT)).toBe('local_allowed');
+  await assertPlatformCredentialAllowed(TENANT); // resolves
+
+  // ⛔ Nothing is cached: the plan change governs the very next call, in both directions.
+  for (const plan of ['byo', 'standard']) {
+    await setPlan(plan);
+    expect(await tenantByoMode(TENANT)).toBe('byo_required');
+    await expect(assertPlatformCredentialAllowed(TENANT)).rejects.toBeInstanceOf(TenantByoKeyRequiredError);
+  }
+  await setPlan('local-llm');
+  await assertPlatformCredentialAllowed(TENANT);
 });
 
-test('a failed read with NOTHING known fails CLOSED to byo_required', async () => {
-  cfg.issuanceEnabled = true;
-  __setByoPostureForTests({
-    resolver: async () => {
-      throw new Error('licenses down');
-    },
-  });
+test('a NULL plan_code reads as the deployment default plan', async () => {
+  cfg.planCode = 'local-llm';
+  expect(await tenantByoMode(TENANT)).toBe('local_allowed');
+  cfg.planCode = 'standard';
   expect(await tenantByoMode(TENANT)).toBe('byo_required');
+});
+
+test('an unknown workspace is refused, even when the default plan would allow the platform', async () => {
+  cfg.planCode = 'local-llm';
+  expect(await tenantByoMode(ABSENT)).toBe('byo_required');
+  await expect(assertPlatformCredentialAllowed(ABSENT)).rejects.toBeInstanceOf(TenantByoKeyRequiredError);
+});
+
+test('issuance OFF → not enforced (null), except that a byo workspace is still refused', async () => {
+  cfg.issuanceEnabled = false;
+  await setPlan('standard');
+  expect(await tenantByoMode(TENANT)).toBeNull();
+  await assertPlatformCredentialAllowed(TENANT);
+  await setPlan('byo');
+  expect(await tenantByoMode(TENANT)).toBeNull();
+  await expect(assertPlatformCredentialAllowed(TENANT)).rejects.toBeInstanceOf(TenantByoKeyRequiredError);
+});
+
+test('⛔ a plan that cannot be READ fails the call — it is never read as "allowed"', async () => {
+  // A malformed id makes Postgres itself refuse the read (22P02): a real database error.
+  for (const issuance of [true, false]) {
+    cfg.issuanceEnabled = issuance;
+    await expect(assertPlatformCredentialAllowed('not-a-uuid')).rejects.toThrow();
+  }
+  cfg.issuanceEnabled = true;
+  await expect(tenantByoMode('not-a-uuid')).rejects.toThrow();
 });

@@ -518,7 +518,7 @@ test('⛔ offboarded: POST /license → 409 tenant_offboarded, before the issuan
   }
 });
 
-test('⛔ offboarded: PATCH refuses status (either way), seats, licence terms, BYO and billing terms — a rename still lands', async () => {
+test('⛔ offboarded: PATCH refuses status (either way), seats, licence terms and billing terms — a rename still lands', async () => {
   const before = await offboarded();
   const bodies: Record<string, unknown>[] = [
     { status: 'active' },
@@ -527,7 +527,6 @@ test('⛔ offboarded: PATCH refuses status (either way), seats, licence terms, B
     { maxMembers: null },
     { planCode: 'standard' },
     { expiresAt: null },
-    { byoMode: 'local_allowed' },
     { terms: { platformFeeUsd: 10, seatFeeUsd: 5, markupPct: 10 } },
     // A rename riding along does not smuggle a refused field through.
     { name: 'Acme renamed', maxMembers: 9 },
@@ -618,14 +617,12 @@ test('offboard: an unknown tenant is 404 tenant_not_found', async () => {
 //   OFFBOARD  released the seats and left the registry TENANT `active` → a departed customer that
 //             central reconciliation still counts as live.
 //   CREATE    registered centrally only from inside the licence-MINTING path → with issuance off
-//             (the state of every environment today) the workspace was unknown centrally and its
-//             BYO posture was never stated, which `byo-posture.ts` enforces as a hard refusal of the
-//             platform credential.
+//             (the state of every environment today) the workspace was unknown centrally.
 //
 // ⚠️ HARNESS NOTE, LOAD-BEARING FOR EVERY TEST BELOW. Two DIFFERENT gates decide whether a central
 // call happens, and they are not the same question:
 //   • seat revoke/ensure → `config.license.issuanceEnabled` (it is minting).
-//   • tenant register/archive/posture → `licencesAdminConfigured()`, i.e. is there a service to
+//   • tenant register/archive → `licencesAdminConfigured()`, i.e. is there a service to
 //     talk to at all. Tests that want those must set `adminBaseUrl` + `sa.tokenUrl`.
 // A test that sets only the first would pass vacuously against a route that never archived.
 // =================================================================================================
@@ -661,7 +658,6 @@ interface CentralLog {
   /** Every central call in the order it was made — this is what proves ARCHIVE comes LAST. */
   order: string[];
   registered: Array<{ tenantId: string; name: string }>;
-  byoSet: Array<{ tenantId: string; mode: string }>;
   minted: string[];
   revokedLicences: string[];
   archived: string[];
@@ -698,7 +694,6 @@ function makeCentral(
   const calls: CentralLog = {
     order: [],
     registered: [],
-    byoSet: [],
     minted: [],
     revokedLicences: [],
     archived: [],
@@ -709,10 +704,6 @@ function makeCentral(
       calls.order.push('register');
       calls.registered.push({ tenantId, name });
       if (fails.has('register')) throw new LicensesAdminError(503, 'licences down');
-    },
-    async setTenantByoMode(tenantId: string, mode: string) {
-      calls.order.push('byo');
-      calls.byoSet.push({ tenantId, mode });
     },
     async createLicense(keycloakSub: string) {
       calls.order.push('mint');
@@ -736,9 +727,6 @@ function makeCentral(
       }
       calls.revokedLicences.push(licenseId);
       if (fails.has('revoke')) throw new LicensesAdminError(503, 'licences down');
-    },
-    async isTenantRegistered() {
-      return true;
     },
     async archiveTenant(tenantId: string) {
       calls.order.push('archive');
@@ -1181,15 +1169,18 @@ async function dropCreatedTenant(tenantId: string | undefined) {
 
 /** makeCentral() plus the registry lookup create performs first (nothing found by name). */
 function withLookup(client: LicensesAdminClient): LicensesAdminClient {
-  return Object.assign(client, { async getTenant() { return null; } });
+  return Object.assign(client, {
+    async getTenant() { return null; },
+    async listPlans() { return [{ code: 'byo', revoked: false }]; },
+  });
 }
 
-test('⛔ create registers the tenant + states the requested BYO posture with ISSUANCE OFF', async () => {
+test('⛔ create registers the tenant with ISSUANCE OFF, and that is ALL it tells licences', async () => {
   const central = makeCentral();
   let created: string | undefined;
   try {
     await withLicences({ issuance: false, configured: true, client: withLookup(central.client) }, async () => {
-      const res = await call('POST', '/api/tenants', { name: 'Central Register Me', byoMode: 'byo_required' });
+      const res = await call('POST', '/api/tenants', { name: 'Central Register Me' });
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateBody;
       created = body.tenant.id;
@@ -1197,7 +1188,7 @@ test('⛔ create registers the tenant + states the requested BYO posture with IS
       expect(central.calls.registered.map((c) => c.tenantId)).toEqual([created]);
       // The SLUG, never the display name — the registry constrains `name` to `^[a-z0-9][a-z0-9-]*$`.
       expect(central.calls.registered[0]!.name).toBe(body.tenant.slug);
-      expect(central.calls.byoSet).toEqual([{ tenantId: created!, mode: 'byo_required' }]);
+      expect(central.calls.order).toEqual(['register']);
     });
   } finally {
     await dropCreatedTenant(created);
@@ -1207,12 +1198,12 @@ test('⛔ create registers the tenant + states the requested BYO posture with IS
 test('create: a licences OUTAGE is a 502 and writes NO CP row — never a half-created workspace', async () => {
   const central = makeCentral({ failing: ['register'] });
   await withLicences({ issuance: false, configured: true, client: withLookup(central.client) }, async () => {
-    const res = await call('POST', '/api/tenants', { name: 'Central Register Outage', byoMode: 'local_allowed' });
+    const res = await call('POST', '/api/tenants', { name: 'Central Register Outage' });
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toBe('licences_unavailable');
   });
-  // The posture write is not attempted after a failed registration.
-  expect(central.calls.byoSet).toEqual([]);
+  // Nothing further is attempted after a failed registration.
+  expect(central.calls.order).toEqual(['register']);
   const rows = await db.select().from(tenants).where(eq(tenants.slug, 'central-register-outage'));
   expect(rows).toEqual([]);
 }, 30_000);
@@ -1222,14 +1213,14 @@ test('create: with NO licences service nothing central is called and central_lin
   let created: string | undefined;
   try {
     await withLicences({ issuance: false, configured: false, client: withLookup(central.client) }, async () => {
-      const res = await call('POST', '/api/tenants', { name: 'Central Register Unwired', byoMode: 'local_allowed' });
+      const res = await call('POST', '/api/tenants', { name: 'Central Register Unwired' });
       expect(res.status).toBe(201);
       const body = (await res.json()) as CreateBody;
       created = body.tenant.id;
       expect(body.tenant.central_link).toBeNull();
     });
     expect(central.calls.registered).toEqual([]);
-    expect(central.calls.byoSet).toEqual([]);
+    expect(central.calls.order).toEqual([]);
   } finally {
     await dropCreatedTenant(created);
   }

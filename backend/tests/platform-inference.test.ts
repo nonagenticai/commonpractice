@@ -27,7 +27,7 @@ import { platformInferenceState } from '../src/db/schema';
 import { platformBackoffMs, PLATFORM_BACKOFF_CAP_MS } from '../src/services/tenant-inference';
 import type { LlmProvider } from '../src/ai/llm/provider';
 import { AnthropicProvider } from '../src/ai/llm/adapters/anthropic';
-import { __setByoPostureForTests } from '../src/services/byo-posture';
+import { TenantByoKeyRequiredError } from '../src/services/byo-posture';
 
 const ROUTER = 'http://inference-router.inference-router.svc.cluster.local:8150/api';
 const TENANT = '00000000-0000-4000-8000-0000b0b0f001';
@@ -208,8 +208,12 @@ test('platform work for a byo_required KEYLESS tenant is not refused with Tenant
   // The posture governs what the TENANT spends; the platform pays for its own background work.
   const before = lic.issuanceEnabled;
   lic.issuanceEnabled = true;
-  __setByoPostureForTests({ resolver: async () => 'byo_required' });
   try {
+    await db.update(tenants).set({ plan_code: 'byo' }).where(eq(tenants.id, TENANT));
+    // The tenant's OWN call is refused — so the platform call below is the exemption, not a free pass.
+    await expect(resolveChatProvider({ tenantId: TENANT, model: 'local-llm' })).rejects.toBeInstanceOf(
+      TenantByoKeyRequiredError,
+    );
     await setPlatformToken('ir-platform-token-f001');
     const sel = await resolveChatProvider({ tenantId: TENANT, model: 'local-llm', platformActor: true });
     expect(sel.credentialSource).toBe('platform_managed');
@@ -217,8 +221,27 @@ test('platform work for a byo_required KEYLESS tenant is not refused with Tenant
     expect(auth).toBe('Bearer ir-platform-token-f001');
   } finally {
     lic.issuanceEnabled = before;
-    __setByoPostureForTests(undefined);
     await restoreSystem();
+  }
+}, 30_000);
+
+test('⛔ issuance ON: a KEYLESS local-llm workspace reaches the platform router; on byo or standard it is refused', async () => {
+  const before = lic.issuanceEnabled;
+  lic.issuanceEnabled = true;
+  try {
+    const sel = await resolveChatProvider({ tenantId: TENANT, model: 'local-llm' });
+    expect(sel.credentialSource).toBe('platform_managed');
+    const { auth } = await authOnWire(() => chatOnce(sel.provider));
+    expect(auth).toBe('Bearer ir-tenant-token-f001');
+
+    for (const plan of ['byo', 'standard']) {
+      await db.update(tenants).set({ plan_code: plan }).where(eq(tenants.id, TENANT));
+      await expect(resolveChatProvider({ tenantId: TENANT, model: 'local-llm' }), plan).rejects.toBeInstanceOf(
+        TenantByoKeyRequiredError,
+      );
+    }
+  } finally {
+    lic.issuanceEnabled = before;
   }
 }, 30_000);
 

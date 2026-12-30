@@ -15,7 +15,6 @@ const base: LicenceDraft = {
 	startsAt: '',
 	expiresAt: '2027-01-15',
 	seats: '10',
-	byoMode: 'byo_required',
 	status: 'active'
 };
 
@@ -65,13 +64,23 @@ describe('buildLicencePatch', () => {
 			patch: { expiresAt: null, maxMembers: null }
 		});
 	});
-	it('an unknown BYO mode is never sent unless picked', () => {
-		const orig = { ...base, byoMode: '' as const };
-		expect(buildLicencePatch(orig, { ...orig })).toEqual({ ok: true, patch: {} });
-		expect(buildLicencePatch(orig, { ...orig, byoMode: 'platform_only' })).toEqual({
-			ok: true,
-			patch: { byoMode: 'platform_only' }
+	it('⛔ no edit ever sends a byoMode — the posture follows the plan (the backend refuses the field)', () => {
+		const built = buildLicencePatch(base, {
+			name: 'Acme Group',
+			planCode: 'local-llm',
+			startsAt: '2026-02-01',
+			expiresAt: '2027-02-15',
+			seats: '20',
+			status: 'suspended'
 		});
+		expect(built.ok && Object.keys(built.patch).sort()).toEqual([
+			'expiresAt',
+			'maxMembers',
+			'name',
+			'planCode',
+			'startsAt',
+			'status'
+		]);
 	});
 	it('refuses a window that ends before it starts, a blank name, bad seats', () => {
 		expect(buildLicencePatch(base, { ...base, startsAt: '2027-02-01' })).toEqual({ ok: false, reason: 'window_invalid' });
@@ -90,7 +99,7 @@ describe('licenceDrift', () => {
 		tenantStatus: 'active',
 		licensed: true,
 		licenceId: 'l',
-		byoMode: null,
+		byoMode: 'byo_required',
 		licencesName: 't',
 		centralLink: 'registered',
 		centralConfigured: true,

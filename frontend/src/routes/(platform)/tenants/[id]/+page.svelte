@@ -12,7 +12,6 @@
 	import {
 		PROVISIONING_STEPS,
 		seatsUsedOf,
-		type ByoMode,
 		type LicencePlan,
 		type PlatformTenant,
 		type ProvisioningStep,
@@ -42,9 +41,7 @@
 	import { activeTenant } from '$lib/stores/activeTenant.svelte';
 	import {
 		parseTermsDraft,
-		planFixedByo,
 		planHelp,
-		postureFor,
 		rateCardToDraft,
 		termsToDraft,
 		EMPTY_TERMS_DRAFT,
@@ -88,21 +85,11 @@
 		startsAt: '',
 		expiresAt: '',
 		seats: '',
-		byoMode: '',
 		status: 'active'
 	});
 	const editDrift = $derived(editLicence ? licenceDrift(editLicence) : null);
 	const draftPlan = $derived(plans.find((p) => p.code === draft.planCode) ?? null);
 
-	// The plan FIXES the posture for local-llm / byo: the BYO select follows the plan and is locked.
-	const fixedByo = $derived(planFixedByo(draft.planCode));
-	// The posture the OPERATOR last chose (initially the stored one); a plan that fixes the posture
-	// overrides it only while that plan is selected — switching back restores the operator's choice.
-	let chosenByo = $state<ByoMode | ''>('');
-	$effect(() => {
-		const want = postureFor(draft.planCode, chosenByo);
-		if (draft.byoMode !== want) draft.byoMode = want;
-	});
 	const draftPlanHelp = $derived(planHelp(draft.planCode));
 
 	// Billing terms (billing-service is the system of record). `termsState`: what the card can say.
@@ -246,12 +233,10 @@
 				startsAt: isoToDateInput(lic.startsAt),
 				expiresAt: isoToDateInput(lic.expiresAt),
 				seats: t.maxMembers === null ? '' : String(t.maxMembers),
-				byoMode: lic.byoMode ?? '',
 				status: t.status
 			};
 			editLicence = lic;
 			editOriginal = original;
-			chosenByo = original.byoMode;
 			draft = { ...original };
 		} catch (e) {
 			editLoadError = errorText(e, m.error_load_failed());
@@ -286,10 +271,7 @@
 	}
 
 	function resetDraft() {
-		if (editOriginal) {
-			draft = { ...editOriginal };
-			chosenByo = editOriginal.byoMode;
-		}
+		if (editOriginal) draft = { ...editOriginal };
 		editError = null;
 	}
 
@@ -709,9 +691,7 @@
 								<span class="hint">{m.admin_tenants_status_help()}</span>
 							</div>
 							<div class="field wide">
-								<ByoModeField id="lbyo" testid="licence" bind:value={draft.byoMode} fixed={fixedByo}
-									allowUnknown={editOriginal?.byoMode === ''}
-									onchoose={(mode) => (chosenByo = mode)} />
+								<ByoModeField id="lbyo" testid="licence" planCode={draft.planCode} />
 							</div>
 							{#if editError}
 								<div class="banner error wide" data-testid="tenant-licence-error">{editError}</div>

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { parseTermsDraft, planFixedByo, termsToDraft } from './billing-terms';
+import { parseTermsDraft, planByoMode, termsToDraft } from './billing-terms';
 
-describe('planFixedByo', () => {
-	it('local-llm → local_allowed, byo → byo_required, anything else is free', () => {
-		expect(planFixedByo('local-llm')).toBe('local_allowed');
-		expect(planFixedByo('byo')).toBe('byo_required');
-		expect(planFixedByo('standard')).toBeNull();
-		expect(planFixedByo('')).toBeNull();
+describe('planByoMode', () => {
+	it('only local-llm includes the platform model; every other plan, known or not, needs an own key', () => {
+		expect(planByoMode('local-llm')).toBe('local_allowed');
+		for (const plan of ['byo', 'standard', 'some-new-plan', '', null, undefined]) {
+			expect(planByoMode(plan), String(plan)).toBe('byo_required');
+		}
 	});
 });
 

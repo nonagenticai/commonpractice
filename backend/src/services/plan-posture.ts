@@ -1,5 +1,5 @@
-// src/services/plan-posture.ts — the two commercial plans Common Practice sells, and the BYO posture
-// each one implies.
+// src/services/plan-posture.ts — the two commercial plans Common Practice sells, and the LLM posture
+// each plan gives. The posture is a pure function of the plan: nothing stores it and nobody sets it.
 //
 //   local-llm — the platform's in-cluster inference-router, paid by the platform and metered per
 //               tenant on the tenant's own `inference-router` licence (services/tenant-inference.ts).
@@ -9,8 +9,10 @@
 //               closed (services/byo-posture.ts).
 //
 // Any other plan code (the retired `standard` / `tenant-pooled`, or one created later on the Plans
-// page) implies nothing: its posture is whatever the super_admin sets.
-import type { ByoMode } from './licenses-admin';
+// page) is `byo_required` too: the platform's models are only for the plan that includes them.
+
+/** May this workspace's LLM calls run on the platform's own (local) models? */
+export type ByoMode = 'local_allowed' | 'byo_required';
 
 export const LOCAL_LLM_PLAN = 'local-llm';
 export const BYO_PLAN = 'byo';
@@ -27,9 +29,7 @@ export const BYO_PLAN = 'byo';
  */
 export const NEW_TENANT_PLAN = BYO_PLAN;
 
-/** The posture a plan FIXES, or null when the plan leaves it to the super_admin. */
-export function planByoMode(planCode: string | null | undefined): ByoMode | null {
-  if (planCode === LOCAL_LLM_PLAN) return 'local_allowed';
-  if (planCode === BYO_PLAN) return 'byo_required';
-  return null;
+/** The posture a plan gives. Only `local-llm` includes the platform's models; no plan = no platform. */
+export function planByoMode(planCode: string | null | undefined): ByoMode {
+  return planCode === LOCAL_LLM_PLAN ? 'local_allowed' : 'byo_required';
 }

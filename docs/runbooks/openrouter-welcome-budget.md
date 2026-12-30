@@ -26,7 +26,7 @@ Backend:
 - `backend/src/routes/llm-settings.ts` :25 import, :411 `markBudgetReplaced`.
 - `backend/src/config.ts` :584-605 (`openrouter.{baseUrl,managementKey,timeoutMs}`, `budget.{enabled,intervalMinutes}`). These lines still existed on 7891d35; removed in `2922e54` (restore from its parent).
 - `backend/src/ai/llm/provider-catalog.ts`: `DEFAULT_WORK_TIER_MODELS` :60 (small `google/gemma-4-26b-a4b-it:free`, medium `nvidia/nemotron-3-super-120b-a12b`, large `z-ai/glm-5.2`), `OPENROUTER_BASE_URL`/`HOST` :69-70, preset `openrouter` :205. All still on main.
-- `backend/src/ai/llm/select.ts` (main): `DeclaredCredentialSource` :107, `ledgerCredentialSource` :122, `ownKeyDisabled` :439, `effectiveDeclared` :451, the byo_required refusal for platform-funded rows :496-506.
+- `backend/src/ai/llm/select.ts` (main): `DeclaredCredentialSource` :107, `ledgerCredentialSource` :122, `ownKeyDisabled` :439 (since removed with the `platform_only` posture), `effectiveDeclared` :451, the byo_required refusal for platform-funded rows :496-506.
 - `backend/src/db/schema.ts` (main): `tenantLlmBudgets` :2275, `credential_source` :1379. `tick-locks.ts` :49/:196.
 
 Migrations (all stay; migrations are forward-only):

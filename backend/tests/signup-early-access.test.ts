@@ -41,6 +41,7 @@ import {
 import { runSignupDigestOnce } from '../src/host/signup-digest-scheduler';
 import { singleLine } from '../src/utils/untrusted-text';
 import { __setTurnstileFetchForTests } from '../src/services/turnstile';
+import { tenantByoMode } from '../src/services/byo-posture';
 import {
   defaultTenantNameFrom,
   organisationLabel,
@@ -181,7 +182,6 @@ function makeLicences(taken: string[] = []) {
   const calls = {
     attempted: [] as string[],
     registered: [] as Array<{ tenantId: string; name: string }>,
-    byo: [] as Array<{ tenantId: string; mode: string }>,
   };
   const holderOf = (name: string) => (takenSet.has(name) ? 'someone-else' : names.get(name));
   const plan = (code: string): LicencesPlan => ({
@@ -214,9 +214,6 @@ function makeLicences(taken: string[] = []) {
       names.set(name, tenantId);
     },
     async archiveTenant() {},
-    async setTenantByoMode(tenantId, mode) {
-      calls.byo.push({ tenantId, mode });
-    },
     async listPlans() {
       return [plan('byo'), plan('standard'), plan('local-llm')];
     },
@@ -840,7 +837,7 @@ describe('approve defaults (self-signup)', () => {
     try {
       const a = await pending('ea-default@sxq-co.test', { company: 'SXQ Early Default' });
       // Asking for platform access on the approval is refused, and nothing is created for it.
-      for (const byoMode of ['local_allowed', 'platform_only']) {
+      for (const byoMode of ['local_allowed', 'byo_required']) {
         expect((await approveNew(a.id, { byoMode })).status).toBe(422);
       }
       expect(fake.calls.registered).toEqual([]);
@@ -854,7 +851,7 @@ describe('approve defaults (self-signup)', () => {
         .where(eq(tenants.id, body.tenantId));
       expect(t!.plan).toBe('byo');
       expect(t!.enc, 'no inference-router credential').toBeNull();
-      expect(fake.calls.byo).toEqual([{ tenantId: body.tenantId, mode: 'byo_required' }]);
+      expect(await tenantByoMode(body.tenantId)).toBe('byo_required');
     } finally {
       lic.planCode = defaultWas;
       centralOff();
@@ -945,12 +942,12 @@ describe('approve defaults (self-signup)', () => {
     const fake = centralOn(['sxq-manual']);
     try {
       currentUser = superAdmin;
-      const res = await call('POST', '/api/tenants', { name: 'SXQ Manual', byoMode: 'byo_required' });
+      const res = await call('POST', '/api/tenants', { name: 'SXQ Manual' });
       expect(res.status).toBe(409);
       expect(fake.calls.attempted).toEqual(['sxq-manual']);
       // A CP-side slug collision is a 409 too — never a silently different slug.
       await db.insert(tenants).values({ id: '00000000-0000-4000-8000-00005e9a0c02', name: 'x', slug: 'sxq-cpdup' });
-      const res2 = await call('POST', '/api/tenants', { name: 'SXQ CPDup', byoMode: 'byo_required' });
+      const res2 = await call('POST', '/api/tenants', { name: 'SXQ CPDup' });
       expect(res2.status).toBe(409);
       expect(fake.calls.attempted).toEqual(['sxq-manual']); // licences never asked for the CP-taken name
     } finally {
@@ -1220,7 +1217,7 @@ describe('rename keeps the slug and the licences name together', () => {
     };
     try {
       currentUser = superAdmin;
-      const created = await call('POST', '/api/tenants', { name: 'SXQ Rename Me', byoMode: 'byo_required' });
+      const created = await call('POST', '/api/tenants', { name: 'SXQ Rename Me' });
       expect(created.status).toBe(201);
       const { tenant } = (await created.json()) as { tenant: { id: string } };
       const res = await call('PATCH', `/api/tenants/${tenant.id}`, { name: 'Something Else Entirely' });

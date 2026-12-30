@@ -90,9 +90,8 @@ function makeLicences(answers: Record<string, Array<Error | BundleEnsureOutcome>
     },
     async renameTenant() {},
     async archiveTenant() {},
-    async setTenantByoMode() {},
     async listPlans() {
-      return [standard];
+      return [standard, { ...standard, code: 'byo', name: 'byo' }];
     },
     async createLicense() {
       log.push('mint');
@@ -161,7 +160,6 @@ interface CreateBody {
 async function create(name: string, licenceBundles?: unknown): Promise<Response> {
   return call('POST', '/api/tenants', {
     name,
-    byoMode: 'byo_required',
     ...(licenceBundles !== undefined ? { licenceBundles } : {}),
   });
 }

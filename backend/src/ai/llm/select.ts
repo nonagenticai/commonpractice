@@ -14,9 +14,7 @@
 import {
   assertPlatformCredentialAllowed,
   assertPlatformLocalOnly,
-  tenantOwnKeyAllowed,
 } from '../../services/byo-posture';
-import { log } from '../../host/logger';
 import { eq } from 'drizzle-orm';
 import { db as defaultDb, tenantLlmSettings, runAsSystem } from '../../db/client';
 import { routerCredential } from '../../services/tenant-inference';
@@ -363,10 +361,7 @@ export async function resolveTenantChatProviderIfConfigured(
   const db = args.db ?? defaultDb;
   const [row] = await runAsSystem('tenant-parameterised', () =>
     db
-      .select({
-        key: tenantLlmSettings.api_key_encrypted,
-        credentialSource: tenantLlmSettings.credential_source,
-      })
+      .select({ key: tenantLlmSettings.api_key_encrypted })
       .from(tenantLlmSettings)
       .where(eq(tenantLlmSettings.tenant_id, args.tenantId!)),
   );
@@ -377,29 +372,10 @@ export async function resolveTenantChatProviderIfConfigured(
   // any block that parses the result). What the runner must key on is the tenant having its OWN
   // credentials — which is exactly what a welcome budget or a BYO key creates.
   if (!row?.key) return null;
-  // ⛔ `platform_only`: the tenant's own key is switched off, so the runner keeps the mode-driven
-  // (platform) provider — NOT `resolveChatProvider`'s env adapter, for the mock-mode reason above.
-  const declared = effectiveDeclared(row.credentialSource);
-  if (await ownKeyDisabled(args.tenantId, declared)) return null;
   const resolved = await resolveChatProvider(args);
   // Belt and braces: a stored key that fails to decrypt resolves to the stub. Never route real
   // flow runs through it — fall back to the mode-driven provider instead.
   return resolved.providerKind === 'stub' ? null : resolved;
-}
-
-/**
- * True when the row is the tenant's OWN key (`credential_source = 'tenant_byo'`, the declaration
- * migration 0091 made first-class) AND the tenant's posture is `platform_only`, which switches
- * bringing-your-own-key off. Such a row is IGNORED — never decrypted, never sent — and the call
- * takes the platform path instead, exactly as the agent workers do (see
- * services/byo-posture.ts `tenantOwnKeyAllowed`). A platform-funded row (`platform_managed`,
- * `trial_managed` — the welcome budget — or `local`) is the platform's own credential and is kept.
- */
-async function ownKeyDisabled(tenantId: string, declared: DeclaredCredentialSource): Promise<boolean> {
-  if (declared !== 'tenant_byo') return false;
-  if (await tenantOwnKeyAllowed(tenantId)) return false;
-  log.info('llm_byo_ignored_platform_only', { tenantId });
-  return true;
 }
 
 /**
@@ -440,10 +416,7 @@ export async function resolveChatProvider(args: ResolveChatArgs): Promise<Resolv
     return routerFallback(args);
   }
 
-  // `platform_only` → the tenant's own key is off: take the platform path, as if no row existed.
-  // (`assertPlatformCredentialAllowed` cannot refuse here: the posture is not `byo_required`.)
   const declared = effectiveDeclared(row.credential_source);
-  if (await ownKeyDisabled(args.tenantId, declared)) return routerFallback(args);
 
   const kind = row.provider as ProviderKind;
   // A 'stub' sentinel model means "no real model pinned" → use the request model.

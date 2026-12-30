@@ -13,7 +13,6 @@ import {
   PlanRetireUnsupportedError,
   adminMethod,
   licencesAdminConfigured,
-  NEW_TENANT_BYO_MODE,
   type LicensesAdminClient,
 } from '../src/services/licenses-admin';
 
@@ -290,12 +289,11 @@ test('a 200 create-license missing license_id throws (no silent empty id)', asyn
 });
 
 // =================================================================================================
-// TENANT-REGISTRY LIFECYCLE — archive / registration probe / BYO posture
+// TENANT-REGISTRY LIFECYCLE — archive / registration probe
 //
-// These three exist because the registry TENANT ROW has its own lifecycle that per-licence calls
+// These exist because the registry TENANT ROW has its own lifecycle that per-licence calls
 // never touch: a workspace can be offboarded in CP and still be `active` centrally, or exist in CP
-// and be unknown centrally (which `byo-posture.ts` turns into a hard refusal of the platform
-// credential). Every test below names the mutation that would put that state back.
+// and be unknown centrally (licences then refuses to mint for its members). Every test below names the mutation that would put that state back.
 // =================================================================================================
 
 const T = 'tenant-abc';
@@ -341,97 +339,25 @@ test('archiveTenant treats ONLY the registry 404 literal as "nothing to archive"
   await expect(svc(routeMiss.fetchImpl).archiveTenant(T)).rejects.toMatchObject({ status: 404 });
 });
 
-test('isTenantRegistered: 2xx → true, registry 404 literal → false, ANY other failure THROWS', async () => {
-  // ⛔ MUTATION TARGET: probe `GET /tenants/{id}` again and this stub answers 404 — that route's 404
-  // is the GENERIC `{"detail":"Tenant not found"}` (also returned for a foreign tenant), so it can
-  // never carry the literal and every unregistered tenant throws forever (commonpractice#417).
+test('getTenant as the registration probe: found → the row, "Tenant not found" → null, ANY other failure THROWS', async () => {
   const yes = makeFetch((url, method) =>
-    method === 'GET' && url === `${BASE}/tenants/${T}/byo-mode?on_unresolved=error`
-      ? jsonRes({ byo_mode: 'local_allowed' })
-      : undefined,
+    method === 'GET' && url === `${BASE}/tenants/${T}` ? jsonRes({ id: T, name: 'acme' }) : undefined,
   );
-  expect(await svc(yes.fetchImpl).isTenantRegistered(T)).toBe(true);
-  const probe = yes.calls.find((c) => c.url.startsWith(`${BASE}/tenants/`))!;
-  expect(new URL(probe.url).pathname).toBe(`/tenants/${T}/byo-mode`);
-  expect(new URL(probe.url).searchParams.has('app')).toBe(false);
+  expect(await svc(yes.fetchImpl).getTenant(T)).toMatchObject({ id: T, name: 'acme' });
 
-  const no = makeFetch(() => jsonRes(NESTED_NOT_FOUND, 404));
-  expect(await svc(no.fetchImpl).isTenantRegistered(T)).toBe(false);
-  const noFlat = makeFetch(() => jsonRes({ error: 'tenant_not_found_in_registry' }, 404));
-  expect(await svc(noFlat.fetchImpl).isTenantRegistered(T)).toBe(false);
+  const no = makeFetch(() => jsonRes({ detail: 'Tenant not found' }, 404));
+  expect(await svc(no.fetchImpl).getTenant(T)).toBeNull();
 
-  // The generic / foreign-tenant 404 has no literal: absent and hidden are indistinguishable → THROW.
-  const generic = makeFetch(() => jsonRes({ detail: 'Tenant not found' }, 404));
-  await expect(svc(generic.fetchImpl).isTenantRegistered(T)).rejects.toMatchObject({ status: 404 });
-
-  // ⛔ MUTATION TARGET, AND THE EXPENSIVE ONE: make the catch-all `return false` instead of throwing.
-  // The probe's single consumer is the reconciler's `if (!registered) ensureTenantRegistered(...)`,
-  // so a licences outage answered `false` would make the sweep re-PUT the ENTIRE FLEET's names every
-  // five minutes against a service that is already failing — and re-assert the BYO posture over any
-  // deliberate central `byo_required`. An outage must be `failed`, never "unregistered".
+  // ⛔ MUTATION TARGET, AND THE EXPENSIVE ONE: answer `null` for every failure instead of throwing.
+  // The onboarding-integrity sweep registers whatever this calls absent, so an outage or a wrong
+  // path read as "absent" would make it re-PUT every unlinked tenant every five minutes against a
+  // service that is already failing. An outage must be `failed`, never "unregistered".
   const down = makeFetch(() => new Response('boom', { status: 503 }));
-  await expect(svc(down.fetchImpl).isTenantRegistered(T)).rejects.toBeInstanceOf(LicensesAdminError);
-  const unmatched = makeFetch(() => new Response('Not Found', { status: 404 }));
-  await expect(svc(unmatched.fetchImpl).isTenantRegistered(T)).rejects.toBeInstanceOf(
-    LicensesAdminError,
-  );
-});
-
-test('getTenantByoMode: registry 404 literal (nested or flat) → byo_required, literal-less 404 THROWS', async () => {
-  const ok = makeFetch((url, method) =>
-    method === 'GET' &&
-    url === `${BASE}/tenants/${T}/byo-mode?app=commonpractice&on_unresolved=error`
-      ? jsonRes({ byo_mode: 'local_allowed' })
-      : undefined,
-  );
-  expect(await svc(ok.fetchImpl).getTenantByoMode(T)).toBe('local_allowed');
-
-  // ⛔ MUTATION TARGET: read a top-level `body.error` again and the nested case throws — the real
-  // licences envelope is `{"detail": {"error": …}}` (commonpractice#417).
-  const nested = makeFetch(() => jsonRes(NESTED_NOT_FOUND, 404));
-  expect(await svc(nested.fetchImpl).getTenantByoMode(T)).toBe('byo_required');
-  const flat = makeFetch(() => jsonRes({ error: 'tenant_not_found_in_registry' }, 404));
-  expect(await svc(flat.fetchImpl).getTenantByoMode(T)).toBe('byo_required');
-
-  const generic = makeFetch(() => jsonRes({ detail: 'Tenant not found' }, 404));
-  await expect(svc(generic.fetchImpl).getTenantByoMode(T)).rejects.toMatchObject({ status: 404 });
+  await expect(svc(down.fetchImpl).getTenant(T)).rejects.toBeInstanceOf(LicensesAdminError);
   const routeMiss = makeFetch(() => jsonRes({ detail: 'Not Found' }, 404));
-  await expect(svc(routeMiss.fetchImpl).getTenantByoMode(T)).rejects.toBeInstanceOf(LicensesAdminError);
-});
-
-test('setTenantByoMode PUTs the posture scoped to THIS app, and a non-2xx throws', async () => {
-  // ⛔ THE STUB ONLY ANSWERS THE PER-APP PATH, deliberately. Verified against licences `main.py`:
-  // the per-product override is PUT `/tenants/{id}/apps/{app_key}/byo-mode`; the tenant-WIDE value
-  // is a PATCH on `/tenants/{id}/byo-mode`. A stub that matched `/byo-mode` loosely would go green
-  // against the tenant-wide path too — and FastAPI DROPS an unknown query parameter, so the earlier
-  // `?app=` spelling would have returned 200 having changed the posture of every product the
-  // customer holds.
-  const f = makeFetch((url, method) =>
-    method === 'PUT' && url === `${BASE}/tenants/${T}/apps/commonpractice/byo-mode`
-      ? jsonRes({ byo_mode: 'local_allowed' })
-      : undefined,
-  );
-  await svc(f.fetchImpl).setTenantByoMode(T, NEW_TENANT_BYO_MODE);
-
-  const call = f.calls.find((c) => c.url.includes('/byo-mode'))!;
-  // ⚠️ MUTATION TARGET: write to `/tenants/{id}/byo-mode` and this fails — that route sets the
-  // tenant-WIDE posture, a different commercial statement about a customer who may hold several
-  // products, and one nothing in CP would ever notice.
-  expect(call.url).toBe(`${BASE}/tenants/${T}/apps/commonpractice/byo-mode`);
-  expect(JSON.parse(call.body!).byo_mode).toBe('local_allowed');
-
-  const refused = makeFetch(() => new Response('nope', { status: 403 }));
-  await expect(svc(refused.fetchImpl).setTenantByoMode(T, 'byo_required')).rejects.toMatchObject({
-    status: 403,
-  });
-});
-
-test('NEW_TENANT_BYO_MODE is local_allowed — a byo_required default would forbid the welcome budget', async () => {
-  // ⛔ MUTATION TARGET: set this to `byo_required` and every workspace CP creates is refused the
-  // platform credential by `assertPlatformCredentialAllowed`, including against the welcome budget
-  // the SAME request grants it. The constant is asserted directly because there is no other place
-  // the commercial default is written down.
-  expect(NEW_TENANT_BYO_MODE).toBe('local_allowed');
+  await expect(svc(routeMiss.fetchImpl).getTenant(T)).rejects.toMatchObject({ status: 404 });
+  const notJson = makeFetch(() => new Response('Not Found', { status: 404 }));
+  await expect(svc(notJson.fetchImpl).getTenant(T)).rejects.toBeInstanceOf(LicensesAdminError);
 });
 
 test('adminMethod THROWS 501 for a client missing the method — it never resolves to a no-op', async () => {
@@ -454,7 +380,7 @@ test('adminMethod THROWS 501 for a client missing the method — it never resolv
   // that cannot archive at all, i.e. announce success for a call it never made. `?.` on an optional
   // method is indistinguishable from the method succeeding, which is the whole hazard.
   expect(() => adminMethod(legacy, 'archiveTenant')).toThrow(LicensesAdminError);
-  expect(() => adminMethod(legacy, 'setTenantByoMode')).toThrow(/does not implement/);
+  expect(() => adminMethod(legacy, 'getTenant')).toThrow(/does not implement/);
 
   // …and it resolves to a BOUND, working function when the client does implement it (non-vacuity:
   // the test above cannot pass merely because `adminMethod` always throws).

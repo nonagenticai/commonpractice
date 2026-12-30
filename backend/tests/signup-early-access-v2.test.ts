@@ -368,7 +368,6 @@ function makeLicences(): LicensesAdminClient {
     },
     async renameTenant() {},
     async archiveTenant() {},
-    async setTenantByoMode() {},
     async listPlans() {
       return [plan('byo'), plan('standard'), plan('local-llm')];
     },

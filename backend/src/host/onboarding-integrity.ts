@@ -46,7 +46,6 @@ import {
   licensesAdmin,
   adminMethod,
   licencesAdminConfigured,
-  NEW_TENANT_BYO_MODE,
 } from '../services/licenses-admin';
 import { registerOwnLicencesTenant } from '../services/tenant-service';
 import { HttpError } from '../utils/http';
@@ -597,12 +596,10 @@ const loggedNameConflicts = new Set<string>();
  * A tenant found registered (or registered by this sweep) is stamped `registered` and not probed
  * again.
  *
- * ⛔ THE POSTURE IS ONLY EVER SET FOR A TENANT THAT WAS NOT THERE. Re-asserting
- * `NEW_TENANT_BYO_MODE` on an existing registry tenant would revert an operator's deliberate
- * `byo_required`, moving that customer's spend onto the platform credential.
- *
- * ⚠️ `isTenantRegistered` THROWS on anything but a 2xx or the registry's own
- * `tenant_not_found_in_registry` 404, so a licences outage counts as `failed`, never "unregistered".
+ * ⚠️ `getTenant` THROWS on anything but a 2xx or the registry's own `"Tenant not found"` 404, so a
+ * licences outage counts as `failed`, never "unregistered". That 404 also covers an id owned by
+ * ANOTHER app; registering it is then refused by licences (409 `tenant_owned_by_other_app`) and
+ * counts as `failed` too.
  *
  * A slug CP already holds on another of its OWN registry tenants (`licences_name_unavailable`;
  * names are unique per owning app since licences migration 050) cannot be fixed by retrying: it is
@@ -647,18 +644,17 @@ async function repairUnregisteredTenants(): Promise<{
   for (const t of live) {
     checked++;
     try {
-      if (await adminMethod(client, 'isTenantRegistered')(t.id)) {
+      const held = await adminMethod(client, 'getTenant')(t.id);
+      if (held) {
         // The name the registry ACTUALLY holds for this id — not the slug (a pre-050 registration
-        // may sit under a `-cp` suffix). A client without `getTenant` (test fakes) keeps the slug.
-        const held = client.getTenant ? await client.getTenant(t.id) : null;
-        await markRegistered(t.id, held?.name ?? t.slug);
+        // may sit under a `-cp` suffix).
+        await markRegistered(t.id, held.name);
         continue;
       }
       incCounter('tenant_registration_repair_attempted_total');
       // The SLUG, never the display name: the registry constrains it to `^[a-z0-9][a-z0-9-]*$`.
       // CP owns its licences tenant; names are unique per owning app, so there is no suffix.
       const name = await registerOwnLicencesTenant(client, t.id, t.slug);
-      await adminMethod(client, 'setTenantByoMode')(t.id, NEW_TENANT_BYO_MODE);
       await markRegistered(t.id, name);
       registered++;
       incCounter('tenant_registration_repair_succeeded_total');
@@ -686,8 +682,8 @@ async function repairUnregisteredTenants(): Promise<{
         tenantId: t.id,
         slug: t.slug,
         hint:
-          'this workspace is unknown to the licences registry: byo-posture fails closed for it ' +
-          '(no platform credential) and its next member onboard will 502 on the mint guard',
+          'this workspace is unknown to the licences registry: its next member onboard will 502 on ' +
+          'the mint guard',
         err,
       });
     }
